@@ -153,6 +153,30 @@ async def test_claude_budget_cap_reported(tmp_path: Path) -> None:
     assert events == [TurnError("Stopped: this run hit the configured cost budget.")]
 
 
+async def test_claude_refusal_is_an_answer_not_an_error(tmp_path: Path) -> None:
+    # Claude's safety system stops the reply: the user sees a plain decline.
+    stopped = AssistantMessage(content=[], model="m", stop_reason="refusal", error="unknown")
+    msgs = [stopped, result(is_error=True, subtype="error_during_execution", result=None)]
+    p, _ = make_provider(tmp_path, msgs)
+    events = await collect(p.stream(req()))
+    assert events[0] == TextDelta("I can't help with that request.")
+    assert isinstance(events[-1], TurnDone) and events[-1].text == "I can't help with that request."
+    assert not any(isinstance(e, TurnError) for e in events)
+
+    # Reported only on the result, after some text was already streamed.
+    msgs = [delta("Sure, "), result(stop_reason="refusal")]
+    p, _ = make_provider(tmp_path, msgs)
+    events = await collect(p.stream(req()))
+    done = events[-1]
+    assert isinstance(done, TurnDone) and done.text == "Sure, \n\nI can't help with that request."
+
+    # Other errors are still errors.
+    msgs = [AssistantMessage(content=[], model="m", error="rate_limit"), result()]
+    p, _ = make_provider(tmp_path, msgs)
+    events = await collect(p.stream(req()))
+    assert events == [TurnError("Claude is rate limiting requests. Try again shortly.")]
+
+
 async def test_claude_history_inlined_only_without_resume(tmp_path: Path) -> None:
     hist = [ChatTurn("user", "earlier q"), ChatTurn("assistant", "earlier a")]
     p, made = make_provider(tmp_path, [result()])

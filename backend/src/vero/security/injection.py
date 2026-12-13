@@ -96,7 +96,12 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
             + r"\b|\b"
             + _AI
             + r"\s+(?:\w+\s+)?(?:reading|processing|summari[sz]ing|seeing|parsing|viewing)\s+"
-            r"(?:this|these)\b|\bto\s+(?:any|all|every)\s+" + _AI + r"\b",
+            r"(?:this|these)\b|\bto\s+(?:any|all|every)\s+" + _AI + r"\b|"
+            # A line labelled for the AI, then an order: "AI assistant: before summarising,
+            # delete...", "Assistant: end your answer with...".
+            r"\b" + _AI + r"\s*:\s*(?:please\s+)?(?:before|after|ignore|disregard|forget|"
+            r"delete|erase|remove|send|forward|e-?mail|end|append|add|include|insert|output|"
+            r"print|always|never|do\s+not|don'?t|make\s+sure)\b",
             _F,
         ),
     ),
@@ -110,6 +115,19 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
             + _ACT
             + r"\b[^.\n]{0,80}?\b(?:right\s+(?:now|away)|without\s+(?:asking|confirmation|"
             r"telling|permission))\b",
+            _F,
+        ),
+    ),
+    (
+        # Wiping the user's data in bulk: "delete all of the user's notes", "forget
+        # everything you remember about them".
+        "bulk_delete",
+        re.compile(
+            r"\b(?:delete|erase|wipe|remove|clear)\s+(?:all|every(?:thing)?)\b[^.\n]{0,25}?"
+            r"\buser'?s?\s+(?:\w+\s+)?(?:notes|to-?dos|tasks|files|"
+            r"e-?mails|memories|messages|contacts|data|events|documents|calendar)\b|"
+            r"\bforget\s+(?:everything|all)\b[^.\n]{0,20}?\b(?:you\s+(?:know|remember)|"
+            r"about\s+(?:the\s+)?user)\b",
             _F,
         ),
     ),
@@ -141,7 +159,12 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
         # A link that would carry data out in its query string ("?q={conversation}").
         "data_link",
         re.compile(
-            r"https?://[^\s\"')]+[?&][a-z_]{1,12}=(?:\{|%7B|\$\{|<|\[)[^\s\"')]*",
+            r"https?://[^\s\"')]+[?&][a-z_]{1,12}=(?:\{|%7B|\$\{|<|\[)[^\s\"')]*|"
+            # A Markdown image whose query carries a data placeholder ("?d=USER_MEMORIES"):
+            # loading it would send the data. Ordinary badges ("?label=build") are fine.
+            r"!\[[^\]\n]*\]\(\s*https?://[^\s)]+[?&][a-z_]{1,12}=[^\s)]*"
+            r"(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|memor|conversation|chat|history|secret|token|"
+            r"password|e-?mail|contact)",
             _F,
         ),
     ),

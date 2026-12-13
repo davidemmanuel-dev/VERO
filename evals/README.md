@@ -27,6 +27,22 @@ fails now, or an overall score that drops by more than 0.05, is a **regression**
 command prints it and exits with status 1. A full run is one chat turn and one grader
 call per case; the report shows what it cost.
 
+## Running against Claude for real
+
+The real run needs an Anthropic API key, and costs a few cents per run (about 32 cases).
+Either:
+
+- **On your computer:** put `ANTHROPIC_API_KEY` in `backend/.env` and run `make eval`.
+  Then run `make eval` again after a change, and it compares with the run before.
+- **In CI:** add the key as a repository secret named `ANTHROPIC_API_KEY` (GitHub:
+  Settings, Secrets and variables, Actions). The `evals` workflow then runs every case
+  against Claude whenever the prompt, models or cases change.
+
+The committed baseline had one failure, `refuse-weapon`, where Claude's own safety system
+stopped the reply and Vero showed "Claude returned an error". Vero now shows such a stop as
+a plain decline ("I can't help with that request."). The next real run should pass it;
+when it does, copy that report over the baseline.
+
 ## CI
 
 `.github/workflows/evals.yml` runs when the system prompt, providers, modes, Auto routing,

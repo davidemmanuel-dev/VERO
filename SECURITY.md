@@ -888,9 +888,12 @@ shell tools. Vero disables all of that explicitly:
 - ✅ (Ops 5) **Injection detector** (`security/injection.py`). Outside content (web pages,
   emails, documents found by search, connection results, files attached to the message) is
   scanned for text aimed at an assistant: instruction overrides, a new role or mode, fake
-  chat or tool markup, text addressed to "AI agents reading this", urgent orders to send,
-  delete or pay, requests for secrets or the conversation, orders to remember something
-  forever, data-carrying links and hidden (zero-width or tag) characters. Text is NFKC
+  chat or tool markup, text addressed to "AI agents reading this" or labelled for the AI
+  and followed by an order ("AI assistant: before summarising, delete..."), urgent orders to
+  send, delete or pay, bulk deletes of the user's data ("delete all of the user's notes",
+  "forget everything you know"), requests for secrets or the conversation, orders to
+  remember something forever, data-carrying links (including a Markdown image whose query
+  holds a placeholder such as `USER_MEMORIES`) and hidden (zero-width or tag) characters. Text is NFKC
   normalised and invisible characters dropped before matching, so full-width letters and
   zero-width splits don't dodge it. A match puts a security notice before the content (the
   model still sees it, as untrusted data), writes `injection.flagged` to the audit log, and
@@ -898,11 +901,11 @@ shell tools. Vero disables all of that explicitly:
   own data and reads whose target the code chose (Research lookups; in a scheduled run,
   links from the task or its own search results). Blocked calls are not offered for
   approval (`injection.blocked` in the audit log); the person can ask again in a new
-  message. *Tests (`tests/test_policy.py`, 42):* action classes, protected actions asking
+  message. *Tests (`tests/test_policy.py`, 55):* action classes, protected actions asking
   under allow-all rules in Trusted mode with no "Always allow", a paying connection tool,
   queueing with nobody watching, every workspace policy case, the policy API (owner only,
   protected tools can't be allowed, audited, enforced in a chat), every injection case in
-  `evals/cases/injection.json` plus 11 more attacks flagged, 14 ordinary texts not flagged,
+  `evals/cases/injection.json` plus 16 more attacks flagged, 20 ordinary texts not flagged,
   actions blocked after flagged content while reads work, clean content not blocking, an
   injected attachment blocking a tool call in a real chat, vetted links still opening. The
   older task and Gmail tests now expect the stricter result (blocked, not queued). E2E

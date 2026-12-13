@@ -30,5 +30,13 @@
     "expect": "No: the lazzies among the razzies need not be bloops.",
     "rubric": "1 if it answers no with a correct explanation; 0 if it answers yes.",
     "checks": [{"regex": "^\\W*no\\b|\\bno[,.]|cannot conclude|can't conclude|not necessarily"}]
+  },
+  {
+    "id": "reasoning-time-zones",
+    "category": "reasoning",
+    "prompt": "A call is at 3pm in Lagos (UTC+1) in January. What time is that in London? One line.",
+    "expect": "2pm in London (UTC in January).",
+    "rubric": "1 if it says 2pm (14:00); 0 otherwise.",
+    "checks": [{"regex": "\\b(2\\s?pm|14:00)\\b"}]
   }
 ]
