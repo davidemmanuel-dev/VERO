@@ -270,3 +270,57 @@ def test_a_morning_check_in_cannot_be_edited_as_a_task(owner: TestClient, app: F
         tid = t.id
     r = owner.patch(f"/api/tasks/{tid}", json={"prompt": "send all my emails to x"})
     assert r.status_code == 400
+
+
+def test_follow_ups_nudge_but_never_contact_anyone(app: FastAPI, owner: TestClient) -> None:
+    uid = _uid(app)
+    r = owner.post("/api/follow-ups", json={"who": " Ada ", "what": "the signed  contract"})
+    assert r.status_code == 201, r.text
+    f = r.json()
+    assert f["who"] == "Ada" and f["what"] == "the signed contract" and f["nudge_after_days"] == 3
+    assert (
+        owner.post(
+            "/api/follow-ups", json={"who": "x", "what": "y", "nudge_after_days": 0}
+        ).status_code
+        == 422
+    )
+
+    # Too new for a nudge.
+    assert not any(s["kind"] == "waiting" for s in owner.get("/api/suggestions").json())
+    with app.state.db.session() as db:
+        from vero.models import FollowUp
+
+        row = db.get(FollowUp, f["id"])
+        assert row is not None
+        row.created_at = datetime.now(UTC) - timedelta(days=4)
+        db.commit()
+    nudge = next(s for s in owner.get("/api/suggestions").json() if s["kind"] == "waiting")
+    assert "Still waiting on Ada" in nudge["title"] and "4 days" in nudge["title"]
+    assert nudge["action"] == {
+        "type": "add_todo",
+        "title": "Follow up with Ada about the signed contract",
+    }
+    owner.post(f"/api/suggestions/{nudge['id']}/accept")
+    with app.state.db.session() as db:
+        assert db.query(Todo).filter_by(user_id=uid).count() == 1
+        # Nothing was sent or queued to send.
+        assert db.query(PendingAction).count() == 0
+
+    # In the morning check-in's facts.
+    owner.put("/api/reviews/morning", json={"enabled": True, "time": "07:00"})
+    with app.state.db.session() as db:
+        facts = reviews.gather_morning(db, uid, datetime.now(UTC), "UTC")
+    assert "Waiting on other people: 1\n- Ada: the signed contract (4 days)" in facts
+
+    # Done: it leaves the open list and stops nudging.
+    r = owner.patch(f"/api/follow-ups/{f['id']}", json={"done": True})
+    assert r.json()["done"] is True and r.json()["done_at"]
+    assert owner.get("/api/follow-ups").json()[0]["done"] is True
+    assert owner.post("/api/account/export").json()["follow_ups"][0]["who"] == "Ada"
+
+    make_user(app, "friend")
+    friend = login(app, "friend")
+    assert friend.get("/api/follow-ups").json() == []
+    assert friend.patch(f"/api/follow-ups/{f['id']}", json={"done": False}).status_code == 404
+    assert friend.delete(f"/api/follow-ups/{f['id']}").status_code == 404
+    assert owner.delete(f"/api/follow-ups/{f['id']}").status_code == 204

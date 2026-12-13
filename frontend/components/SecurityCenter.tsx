@@ -25,6 +25,103 @@ const ACTION: Record<string, string> = {
   read: "reads",
 };
 
+/** Areas of work, for trust levels: the tools whose names start with these. */
+export const AREAS: { name: string; prefixes: string[] }[] = [
+  { name: "Email", prefixes: ["email_"] },
+  { name: "Calendar", prefixes: ["calendar_"] },
+  { name: "Notes", prefixes: ["notes_"] },
+  { name: "To-dos", prefixes: ["todo_"] },
+  { name: "Memory", prefixes: ["memory_"] },
+  { name: "Web", prefixes: ["web_"] },
+  { name: "Code", prefixes: ["python_run"] },
+];
+type Level = "default" | "ask" | "allow" | "deny";
+const LEVELS: { value: Level; label: string }[] = [
+  { value: "default", label: "Each person's settings" },
+  { value: "ask", label: "Ask me first" },
+  { value: "allow", label: "Go ahead" },
+  { value: "deny", label: "Never" },
+];
+
+function areaLevel(rows: ToolPolicyRow[]): Level | "mixed" {
+  const open = rows.filter((r) => !r.protected);
+  const all = open.length ? open : rows;
+  const first = (all[0]?.effect ?? "default") as Level;
+  return all.every((r) => (r.effect ?? "default") === first) ? first : "mixed";
+}
+
+/** Trust levels: one setting per area, applied to each of its tools. Sending, deleting,
+ * paying and booking still always ask (only "Never" changes them, to blocked). */
+function AreaTrust({ rows, onChanged }: { rows: ToolPolicyRow[]; onChanged: (rows: ToolPolicyRow[]) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const areas = AREAS.map((a) => ({ ...a, rows: rows.filter((r) => a.prefixes.some((p) => r.tool.startsWith(p))) })).filter(
+    (a) => a.rows.length > 0,
+  );
+  async function set(area: (typeof areas)[number], level: Level) {
+    setBusy(true);
+    setError(null);
+    const next = new Map(rows.map((r) => [r.tool, r]));
+    try {
+      for (const r of area.rows) {
+        // Protected tools can't be allowed: they keep asking unless the area is blocked.
+        const effect: Level = r.protected ? (level === "deny" ? "deny" : "default") : level;
+        if ((r.effect ?? "default") === effect) continue;
+        next.set(r.tool, await securityApi.setToolPolicy(r.tool, effect));
+      }
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      onChanged(rows.map((r) => next.get(r.tool) ?? r));
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-2" data-testid="trust-levels">
+      <p className="text-sm font-medium text-zinc-200">Trust levels</p>
+      <p className="text-xs text-zinc-500">
+        How much Vero may do in each area without asking, for everyone on this server. &ldquo;Go ahead&rdquo; only
+        skips the question for reading and everyday changes; sending, deleting, paying and booking always ask.
+      </p>
+      <ul aria-label="Trust levels" className="space-y-1">
+        {areas.map((a) => {
+          const level = areaLevel(a.rows);
+          return (
+            <li key={a.name} className="flex items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1">
+                {a.name}{" "}
+                <span className="text-xs text-zinc-500">
+                  ({a.rows.length} tool{a.rows.length === 1 ? "" : "s"}
+                  {a.rows.some((r) => r.protected) ? ", sending and deleting always ask" : ""})
+                </span>
+              </span>
+              <select
+                aria-label={`Trust level for ${a.name}`}
+                value={level}
+                disabled={busy}
+                onChange={(e) => void set(a, e.target.value as Level)}
+                className={selectCls}
+              >
+                {level === "mixed" && <option value="mixed">Mixed (set per tool below)</option>}
+                {LEVELS.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </li>
+          );
+        })}
+      </ul>
+      {error && (
+        <p role="alert" className="text-sm text-red-400">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The approval policy: which tools always ask. The owner may change the others. */
 export function ToolPolicy({ isOwner }: { isOwner: boolean }) {
   const [rows, setRows] = useState<ToolPolicyRow[] | null>(null);
@@ -50,6 +147,7 @@ export function ToolPolicy({ isOwner }: { isOwner: boolean }) {
   const others = rows.filter((r) => !r.protected);
   return (
     <div className="space-y-3" data-testid="tool-policy">
+      {isOwner && <AreaTrust rows={rows} onChanged={setRows} />}
       <p className="text-xs text-zinc-500">
         Anything that sends, deletes, pays or books always asks you first, in every mode, and is only queued when
         nobody is watching. Nobody can switch that off.

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AfterValidator, BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from vero.api.deps import current_user, get_db
 from vero.api.schemas import ObjId
-from vero.models import Goal, Suggestion, User
+from vero.models import FollowUp, Goal, Suggestion, User
+from vero.services import followups as fu_svc
 from vero.services import goals as goal_svc
 from vero.services import suggestions as sug_svc
+from vero.services.audit import audit
 
 router = APIRouter(prefix="/api", tags=["chief"])
 
@@ -122,6 +126,144 @@ def delete_goal(
     db.commit()
 
 
+# -- follow-ups -------------------------------------------------------------------------------
+MAX_FOLLOW_UPS = 100
+
+
+def _email(v: str | None) -> str | None:
+    v = (v or "").strip()
+    if not v:
+        return None
+    if not fu_svc.valid_email(v):
+        raise ValueError("That doesn't look like an email address.")
+    return v.lower()
+
+
+Email = Annotated[str | None, AfterValidator(_email)]
+
+
+class FollowUpIn(BaseModel):
+    who: str = Field(min_length=1, max_length=120)
+    what: str = Field(min_length=1, max_length=300)
+    nudge_after_days: int = Field(default=3, ge=1, le=60)
+    email: Email = Field(default=None, max_length=200)
+
+
+class FollowUpPatch(BaseModel):
+    who: str | None = Field(default=None, min_length=1, max_length=120)
+    what: str | None = Field(default=None, min_length=1, max_length=300)
+    nudge_after_days: int | None = Field(default=None, ge=1, le=60)
+    email: Email = Field(default=None, max_length=200)
+    done: bool | None = None
+
+
+class FollowUpOut(BaseModel):
+    id: str
+    who: str
+    what: str
+    nudge_after_days: int
+    email: str | None
+    replied_at: Utc | None
+    done: bool
+    created_at: Utc
+    done_at: Utc | None
+
+
+def _fu(f: FollowUp) -> FollowUpOut:
+    return FollowUpOut.model_validate(f, from_attributes=True)
+
+
+def _owned_fu(db: Session, user: User, fid: str) -> FollowUp:
+    f = db.get(FollowUp, fid)
+    if f is None or f.user_id != user.id:
+        raise HTTPException(404, "Follow-up not found")
+    return f
+
+
+def _one_line(s: str) -> str:
+    return " ".join(s.split())
+
+
+@router.get("/follow-ups", response_model=list[FollowUpOut])
+def follow_ups(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> list[FollowUpOut]:
+    """Open follow-ups, oldest first, then the last 20 closed ones."""
+    rows = db.scalars(
+        select(FollowUp)
+        .where(FollowUp.user_id == user.id, FollowUp.done.is_(False))
+        .order_by(FollowUp.created_at)
+    )
+    closed = db.scalars(
+        select(FollowUp)
+        .where(FollowUp.user_id == user.id, FollowUp.done.is_(True))
+        .order_by(FollowUp.done_at.desc())
+        .limit(20)
+    )
+    return [_fu(f) for f in [*rows, *closed]]
+
+
+@router.post("/follow-ups", response_model=FollowUpOut, status_code=201)
+def create_follow_up(
+    body: FollowUpIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> FollowUpOut:
+    who, what = _one_line(body.who), _one_line(body.what)
+    if not who or not what:
+        raise HTTPException(400, "Say who you're waiting on, and for what.")
+    count = db.scalar(
+        select(func.count())
+        .select_from(FollowUp)
+        .where(FollowUp.user_id == user.id, FollowUp.done.is_(False))
+    )
+    if int(count or 0) >= MAX_FOLLOW_UPS:
+        raise HTTPException(400, f"You can have up to {MAX_FOLLOW_UPS} open follow-ups.")
+    f = FollowUp(
+        user_id=user.id,
+        who=who,
+        what=what,
+        nudge_after_days=body.nudge_after_days,
+        email=body.email,
+    )
+    db.add(f)
+    db.flush()
+    audit(db, user.id, "follow_up.created", follow_up=f.id)
+    db.commit()
+    return _fu(f)
+
+
+@router.patch("/follow-ups/{fid}", response_model=FollowUpOut)
+def edit_follow_up(
+    fid: ObjId,
+    body: FollowUpPatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> FollowUpOut:
+    f = _owned_fu(db, user, fid)
+    if body.who is not None and _one_line(body.who):
+        f.who = _one_line(body.who)
+    if body.what is not None and _one_line(body.what):
+        f.what = _one_line(body.what)
+    if body.nudge_after_days is not None:
+        f.nudge_after_days = body.nudge_after_days
+    if "email" in body.model_fields_set and body.email != f.email:
+        f.email, f.replied_at = body.email, None  # a new address: look again
+    if body.done is not None and body.done != f.done:
+        f.done, f.done_at = body.done, (datetime.now(UTC) if body.done else None)
+    audit(db, user.id, "follow_up.updated", follow_up=f.id, done=f.done)
+    db.commit()
+    return _fu(f)
+
+
+@router.delete("/follow-ups/{fid}", status_code=204)
+def delete_follow_up(
+    fid: ObjId, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> None:
+    f = _owned_fu(db, user, fid)
+    audit(db, user.id, "follow_up.deleted", follow_up=f.id)
+    db.delete(f)
+    db.commit()
+
+
 # -- suggestions ------------------------------------------------------------------------------
 class SuggestionOut(BaseModel):
     id: str
@@ -201,3 +343,33 @@ def dismiss_suggestion(
     except sug_svc.SuggestionError as exc:
         raise HTTPException(400, str(exc)) from None
     db.commit()
+
+
+CHECK_GAP = 30.0  # seconds between "check for replies" per person
+_last_check: dict[str, float] = {}
+
+
+class CheckOut(BaseModel):
+    replied: int
+    connected: bool
+
+
+@router.post("/follow-ups/check", response_model=CheckOut)
+async def check_follow_up_replies(request: Request, user: User = Depends(current_user)) -> CheckOut:
+    """Ask Gmail whether the people you're waiting on have emailed since (it only counts
+    messages, never opens them). Suggestions then offer to mark those follow-ups done."""
+    with request.app.state.db.session() as db:
+        if not fu_svc.gmail_connected(db, user.id):  # nothing to ask, so no wait either
+            return CheckOut(replied=0, connected=False)
+    now = time.monotonic()
+    if now - _last_check.get(user.id, -CHECK_GAP) < CHECK_GAP:
+        raise HTTPException(429, "Checked a moment ago. Try again in a little while.")
+    _last_check[user.id] = now
+    state = request.app.state
+    n = await fu_svc.check_replies(
+        state.db,
+        state.settings,
+        user.id,
+        transport=state.chat.tool_context_overrides.get("google_transport"),
+    )
+    return CheckOut(replied=n or 0, connected=n is not None)

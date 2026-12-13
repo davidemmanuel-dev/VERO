@@ -17,6 +17,7 @@ from vero.models import (
     Chunk,
     Conversation,
     Document,
+    FollowUp,
     Goal,
     GraphEntity,
     GraphRelation,
@@ -124,6 +125,9 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
         )
     )
     goals = db.scalars(select(Goal).where(Goal.user_id == user.id).order_by(Goal.created_at))
+    follow_ups = db.scalars(
+        select(FollowUp).where(FollowUp.user_id == user.id).order_by(FollowUp.created_at)
+    )
     memories = db.scalars(
         select(Memory).where(Memory.user_id == user.id).order_by(Memory.created_at)
     )
@@ -243,6 +247,18 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "created_at": _iso(g.created_at),
             }
             for g in goals
+        ],
+        "follow_ups": [
+            {
+                "who": f.who,
+                "what": f.what,
+                "email": f.email,
+                "replied_at": _iso(f.replied_at),
+                "done": f.done,
+                "created_at": _iso(f.created_at),
+                "done_at": _iso(f.done_at),
+            }
+            for f in follow_ups
         ],
         "knowledge_graph": {
             "entities": [

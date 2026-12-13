@@ -152,7 +152,7 @@ async def test_a_review_runs_with_no_tools(
         t.model = "fake:tools"
         db.commit()
     line = 'tool: notes_create {"title": "x", "content": "from a review"}'
-    monkeypatch.setattr(reviews, "build_prompt", lambda db, t, now: line)
+    monkeypatch.setattr(reviews, "build_prompt", lambda db, t, now, **kw: line)
     r = owner.post(f"/api/tasks/{tid}/run")
     assert r.json()["status"] == "ok" and r.json()["actions"] == 0
     with app.state.db.session() as db:

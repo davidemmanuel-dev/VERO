@@ -285,6 +285,27 @@ class Goal(Base):
     )
 
 
+class FollowUp(Base):
+    """Something the user is waiting on from someone ("Ada: the signed contract"). After a
+    few quiet days the suggestions inbox proposes a nudge; Vero never sends one itself."""
+
+    __tablename__ = "follow_ups"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    who: Mapped[str] = mapped_column(String(120))
+    what: Mapped[str] = mapped_column(String(300))
+    # Suggest a nudge after this many quiet days.
+    nudge_after_days: Mapped[int] = mapped_column(Integer, default=3)
+    # Optional: their email address, so Vero can notice a reply (it checks only that an
+    # email from them arrived; it never reads it).
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Suggestion(Base):
     """A proposal in the suggestions inbox. Vero proposes; the user decides. Accepting
     one only does a small, local, reversible thing (add a to-do, move a reminder); nothing

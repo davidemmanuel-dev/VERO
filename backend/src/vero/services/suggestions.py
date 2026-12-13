@@ -2,12 +2,12 @@
 
 Suggestions come from fixed rules over the user's own data (no model, nothing sent
 anywhere): a reminder that is days overdue, a goal with no progress for a week, a goal
-whose date is close, actions that have waited a day for approval. Each has a `key`, so the
-same suggestion is never made twice.
+whose date is close, actions that have waited a day for approval, a follow-up that has
+gone quiet or been answered. Each has a `key`, so the same suggestion is never made twice.
 
-Accepting one does only a small, local, reversible thing: add a to-do or move a reminder
-to the next day. "open" suggestions only point the app at a panel. Nothing is sent,
-deleted or paid for from here.
+Accepting one does only a small, local, reversible thing: add a to-do, move a reminder
+to the next day, or mark a follow-up done. "open" suggestions only point the app at a
+panel. Nothing is sent, deleted or paid for from here.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from vero.models import Goal, PendingAction, Suggestion, Todo
+from vero.models import FollowUp, Goal, PendingAction, Suggestion, Todo
 from vero.services.audit import audit
 
 MAX_NEW = 20
@@ -34,6 +34,8 @@ KINDS = {
     "goal_quiet": "Goals with no progress for a week",
     "goal_due": "Goals whose date is close",
     "approvals": "Actions waiting a day for approval",
+    "waiting": "Follow-ups with no reply",
+    "replied": "Replies to your follow-ups",
 }
 
 
@@ -117,6 +119,41 @@ def _candidates(db: Session, user_id: str, now: datetime) -> list[dict[str, Any]
                         "sensitive": g.sensitive,
                     }
                 )
+
+    for f in db.scalars(
+        select(FollowUp)
+        .where(FollowUp.user_id == user_id, FollowUp.done.is_(False))
+        .order_by(FollowUp.created_at)
+    ):
+        if f.replied_at is not None:
+            out.append(
+                {
+                    "kind": "replied",
+                    "key": f"replied:{f.id}",
+                    "title": f"{f.who} emailed you since you started waiting on {_q(f.what)}",
+                    "body": "Vero only checked that an email from them arrived; it didn't read "
+                    "it. If that settles it, mark the follow-up done.",
+                    "action": {"type": "close_follow_up", "follow_up_id": f.id},
+                    "sensitive": False,
+                }
+            )
+        # A reply restarts the clock: still nothing settled N days after it, nudge again.
+        since = _aware(f.replied_at) or _aware(f.created_at) or now
+        quiet = (now - since).days
+        if quiet >= max(1, f.nudge_after_days):
+            out.append(
+                {
+                    "kind": "waiting",
+                    "key": f"waiting:{f.id}:{week.year}-{week.week}",
+                    "title": f"Still waiting on {f.who}: {_q(f.what)} ({_days(quiet)})",
+                    "body": "Add a to-do to follow up? Vero won't contact anyone for you.",
+                    "action": {
+                        "type": "add_todo",
+                        "title": f"Follow up with {f.who} about {f.what}"[:300],
+                    },
+                    "sensitive": False,
+                }
+            )
 
     waiting = int(
         db.scalar(
@@ -286,6 +323,14 @@ def accept(db: Session, s: Suggestion, now: datetime | None = None) -> dict[str,
         found.remind_at, found.reminded_at = due + timedelta(days=days), None
         result["todo_id"] = found.id
         result["remind_at"] = found.remind_at.isoformat()
+    elif kind == "close_follow_up":
+        fu = db.get(FollowUp, str(action.get("follow_up_id") or ""))
+        if fu is None or fu.user_id != s.user_id or fu.done:
+            s.status, s.decided_at = "dismissed", now
+            audit(db, s.user_id, "suggestion.dismissed", suggestion=s.id, reason="gone")
+            return {"type": kind, "gone": True}
+        fu.done, fu.done_at = True, now
+        result["follow_up_id"] = fu.id
     elif kind == "open":
         panel = action.get("panel")
         result["panel"] = panel if panel in PANELS else None

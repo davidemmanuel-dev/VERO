@@ -142,7 +142,34 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   - The **morning check-in** is a review: facts read from the database, the model writes
     them up with **no tools**, the facts are fenced as data, and its prompt can't be edited
     as a task. Private (local model) by default when one is set up.
-  - *Tests:* `tests/test_chief.py` (11), `e2e/today.spec.ts`.
+  - The morning check-in reads **today's Google Calendar** when it is connected: one
+    read-only events request before the run, by the server, not a tool the model calls.
+    Event titles are fenced as data like every other fact; without a connection (or on
+    any error) the check-in just leaves the calendar out.
+  - **Meeting prep** links each event to the user's *own* open follow-ups, to-dos and
+    memories that name the people in it (attendees and names in the title). It is a local
+    word match: nothing about the attendees is looked up online, sensitive memories are
+    included only when the check-in runs on the local model, and at most 3 notes per event.
+  - **Follow-ups** ("waiting on") are per user and exported; the nudge is only a suggested
+    to-do. Vero never messages the other person.
+  - **Noticing replies:** a follow-up may carry the person's email address (strictly
+    validated, since it goes into a Gmail search). The morning check-in, or "Check for
+    replies" (at most every 30 seconds), asks Gmail only whether any message *from* that
+    address arrived since: one list request with `maxResults=1` per follow-up, no message is
+    opened, so nothing they wrote reaches a model. A reply becomes a suggestion to mark the
+    follow-up done; Vero never closes it, or answers, on its own. Without Gmail connected,
+    nothing is asked. *Tests:* `tests/test_follow_up_replies.py` (2).
+  - The **news briefing** is an ordinary scheduled task with only `web_search` and
+    `web_fetch` (reads): a scheduled run still can't send or change anything without
+    approval, and the injection rules apply to what it reads. A cloud model writes it, which
+    the panel says.
+  - **Trust levels** are a view over the owner-only tool policy: one setting per area sets
+    each of its tools. "Go ahead" can't allow a protected tool (the server refuses it);
+    those stay "always asks", and only "Never" changes them (to blocked).
+  - *Tests:* `tests/test_chief.py` (12), `tests/test_morning_calendar.py` (4: today's
+    events listed, only GET requests; no calendar, no request; meeting prep links only
+    related notes, sensitive ones only for the local model; names from attendees/title), `e2e/today.spec.ts`,
+    `e2e/trust.spec.ts`.
 
 ### T3. Data leakage between users
 - ✅ **Temporary chats** don't read or suggest memories, get no generated title, are left out of
