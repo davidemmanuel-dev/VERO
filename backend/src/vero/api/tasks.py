@@ -34,6 +34,8 @@ class TaskIn(BaseModel):
     timezone: str = Field(default="UTC", max_length=64)
     tools: list[str] = Field(default_factory=list, max_length=50)
     model: str | None = Field(default=None, max_length=200)
+    # Only the local model answers: no tools, never the cloud.
+    private: bool = False
 
 
 class TaskPatch(BaseModel):
@@ -43,6 +45,7 @@ class TaskPatch(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
     tools: list[str] | None = Field(default=None, max_length=50)
     model: str | None = Field(default=None, max_length=200)
+    private: bool | None = None
     enabled: bool | None = None
 
 
@@ -72,6 +75,7 @@ class TaskOut(BaseModel):
     tools: list[str]
     model: str | None
     review: str | None = None
+    private: bool = False
     enabled: bool
     next_run_at: Utc | None
     last_run_at: Utc | None
@@ -96,6 +100,14 @@ class ActionOut(BaseModel):
     decided_at: Utc | None
 
 
+def _local_model(request: Request) -> str | None:
+    """The model private tasks use; None when no local model is set up."""
+    model: str | None = request.app.state.registry.private_model(
+        request.app.state.settings.private_model
+    )
+    return model
+
+
 def _run(r: TaskRun) -> RunOut:
     return RunOut.model_validate(r, from_attributes=True)
 
@@ -113,6 +125,7 @@ def _task(db: Session, t: ScheduledTask) -> TaskOut:
         tools=list(t.tools or []),
         model=t.model,
         review=t.review,
+        private=t.private,
         enabled=t.enabled,
         next_run_at=t.next_run_at,
         last_run_at=t.last_run_at,
@@ -158,7 +171,10 @@ def create(
         else:
             raise svc.TaskError("Give a schedule and what to do.")
         data.name, data.tools, data.model = body.name, body.tools, body.model
-        t = svc.create_task(db, request.app.state.settings, user, data)
+        data.private = body.private
+        t = svc.create_task(
+            db, request.app.state.settings, user, data, local_model=_local_model(request)
+        )
     except (svc.TaskError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from None
     db.commit()
@@ -176,7 +192,12 @@ def edit(
     t = _owned(db, user, tid)
     try:
         svc.update_task(
-            db, request.app.state.settings, user, t, body.model_dump(exclude_unset=True)
+            db,
+            request.app.state.settings,
+            user,
+            t,
+            body.model_dump(exclude_unset=True),
+            local_model=_local_model(request),
         )
     except (svc.TaskError, ValueError) as exc:
         db.rollback()
@@ -257,6 +278,9 @@ class ReviewIn(BaseModel):
     time: str = Field(default="18:00", max_length=5)
     day: str | None = Field(default=None, max_length=10)
     timezone: str = Field(default="UTC", max_length=64)
+    # Written by the local model. Left out: a new review is private when a local model is
+    # set up, and an existing one keeps its setting.
+    private: bool | None = None
 
 
 @router.get("/reviews")
@@ -279,7 +303,8 @@ def set_review(
 
     try:
         save(db, request.app.state.settings, user, kind, body.enabled, body.time, body.day,
-             body.timezone)  # fmt: skip
+             body.timezone, private=body.private,
+             local_model=_local_model(request))  # fmt: skip
     except (ReviewError, ValueError) as exc:
         db.rollback()
         raise HTTPException(400, str(exc)) from None

@@ -434,6 +434,9 @@ class ScheduledTask(Base):
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # Set for the built-in reviews (daily | weekly): the prompt is built at run time.
     review: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # Private: runs in a private chat, so only a local model answers (no tools, never the
+    # cloud); it may read sensitive memories.
+    private: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     next_run_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
