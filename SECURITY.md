@@ -954,7 +954,21 @@ shell tools. Vero disables all of that explicitly:
     Header injection is refused by the address check.
   - Quiet hours hold every channel (the bell still shows it at once) and release when they
     end. Failing channels are retried up to 5 times; notifications are kept 30 days.
-  - CSP: `worker-src 'self'` allows only `/sw.js`, which has no fetch handler or cache.
+  - CSP: `worker-src 'self'` allows only `/sw.js`. It caches no pages: its one fetch handler
+    answers only `POST /share-target` on this origin and lets every other request through.
+- ✅ (Finish 3) **Install and share target.**
+  - Shared text, links and files only fill in a new message; nothing is sent, fetched or
+    acted on until the user presses Send. A shared link is kept only if it is http(s), and
+    it is never opened by Vero on its own. Shared files then take the normal upload path
+    (type, size and quota checks on the server).
+  - The service worker keeps one share in this origin's Cache Storage (title 300, text 20,000
+    characters, at most 10 files). The page takes it once and deletes it; a share older than
+    an hour is dropped, and signing out deletes any share still waiting, so the next person
+    on a shared device can't pick it up.
+  - Without the service worker, `POST /share-target` reaches a route that reads nothing and
+    redirects with an explanation.
+  - *Tests:* `e2e/share.spec.ts` (manifest and icons, a share filled in and not sent, taken
+    only once, the no-service-worker path).
   - *Tests (`tests/test_notifications.py`, 34):* `test_encryption_round_trip` (decrypted with
     the independent `http_ece` library), `test_vapid_header_verifies`,
     `test_only_known_push_services` (12 URLs, including metadata and private addresses),
