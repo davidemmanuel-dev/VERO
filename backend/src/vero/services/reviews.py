@@ -91,7 +91,10 @@ def _decision_lines(db: Session, user_id: str, now: datetime) -> list[str]:
     )
     rels.reverse()  # oldest first: a decision, then what happened after it
     lines = [f"Decisions you recorded (last {DECISION_DAYS} days): {len(rels)}"]
-    lines += [_clean(x) for x in graph.describe(db, user_id, rels)]
+    # Fact ids ("[f:1a2b3c4d] ") are for linking in chat; a review doesn't need them.
+    lines += [
+        _clean(re.sub(r"^- \[f:[0-9a-f]+\] ", "- ", x)) for x in graph.describe(db, user_id, rels)
+    ]
     return lines
 
 
