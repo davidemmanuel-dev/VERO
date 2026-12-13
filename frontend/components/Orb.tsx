@@ -5,12 +5,16 @@ import { prefersStill } from "@/lib/prefs";
 
 /**
  * Vero's orb: a sphere of glowing particles with drifting ribbons of light, drawn on a
- * canvas. It breathes slowly when idle and stirs faster while Vero is working.
+ * canvas. It breathes slowly when idle and stirs faster while Vero is working. In a call it
+ * listens (stirs with the microphone) and speaks: its surface ripples with Vero's voice,
+ * read from `level` every frame, so the sphere itself talks rather than anything around it.
  * Decorative only (aria-hidden); it draws a single still frame when the reader prefers
  * reduced motion (their Vero setting, else their device's), and stops drawing while it
  * is off screen.
  */
-export type OrbState = "idle" | "thinking";
+export type OrbState = "idle" | "thinking" | "listening" | "speaking";
+
+const ENERGY: Record<OrbState, number> = { idle: 0, listening: 0.35, thinking: 1, speaking: 0.6 };
 
 const SURFACE_POINTS = 1500;
 const RIBBONS = 4;
@@ -54,12 +58,19 @@ const RIBBON_PLANES: Vec[] = [
 export default function Orb({
   state = "idle",
   className = "h-48 w-48",
+  level,
 }: {
   state?: OrbState;
   className?: string;
+  /** Loudness right now, 0 to 1 (Vero's voice when speaking, the microphone when listening). */
+  level?: () => number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<OrbState>(state);
+  const levelRef = useRef(level);
+  useEffect(() => {
+    levelRef.current = level;
+  }, [level]);
   // Redrawn from scratch when the motion setting changes.
   const [motionKey, setMotionKey] = useState(0);
   useEffect(() => {
@@ -86,6 +97,7 @@ export default function Orb({
     let w = 0;
     let h = 0;
     let energy = 0; // eases between idle (0) and thinking (1)
+    let voice = 0; // smoothed loudness: rises fast, falls slower, like a voice
     let clock = 0;
     let last = performance.now();
 
@@ -101,19 +113,23 @@ export default function Orb({
     function draw(now: number) {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const target = stateRef.current === "thinking" ? 1 : 0;
-      energy += (target - energy) * Math.min(1, dt * 3);
-      clock += dt * (0.55 + energy * 1.4);
+      const mode = stateRef.current;
+      energy += (ENERGY[mode] - energy) * Math.min(1, dt * 3);
+      const heard = mode === "speaking" || mode === "listening" ? Math.min(1, Math.max(0, levelRef.current?.() ?? 0)) : 0;
+      voice += (heard - voice) * Math.min(1, dt * (heard > voice ? 22 : 7));
+      // Speaking moves most; listening answers the microphone more quietly.
+      const talk = voice * (mode === "speaking" ? 1 : 0.55);
+      clock += dt * (0.55 + energy * 1.4 + talk * 1.2);
       const t = clock;
       const c = ctx!;
       c.clearRect(0, 0, w, h);
       const cx = w / 2;
       const cy = h / 2;
-      const R = Math.min(w, h) * 0.36;
+      const R = Math.min(w, h) * 0.36 * (1 + talk * 0.035);
 
-      // Halo behind the sphere.
+      // Halo behind the sphere: a soft glow that warms with the voice, never a ring.
       const halo = c.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.45);
-      halo.addColorStop(0, `rgba(76, 60, 220, ${0.22 + energy * 0.12})`);
+      halo.addColorStop(0, `rgba(76, 60, 220, ${0.22 + energy * 0.12 + talk * 0.16})`);
       halo.addColorStop(0.55, "rgba(37, 99, 235, 0.10)");
       halo.addColorStop(1, "rgba(0, 0, 0, 0)");
       c.fillStyle = halo;
@@ -161,9 +177,11 @@ export default function Orb({
       for (let i = 0; i < pts.length; i++) {
         const [x, y, z] = pts[i];
         const wave = Math.sin(3 * x + 2 * y + t * 1.3) * Math.cos(2.5 * z - t * 0.9);
-        const d = 1 + amp * wave;
-        const ci = Math.min(SURFACE_COLORS.length - 1, Math.max(0, Math.floor(((y + 1) / 2 + wave * 0.25) * SURFACE_COLORS.length)));
-        plot(x * d, y * d, z * d, dot, SURFACE_COLORS[ci], 1);
+        // Voice ripples: bands that run over the surface and swell with each syllable.
+        const ripple = talk ? talk * (0.05 + 0.06 * Math.sin(7 * y - 4 * z - t * 9) * Math.cos(5 * x + t * 6)) : 0;
+        const d = 1 + amp * wave + ripple;
+        const ci = Math.min(SURFACE_COLORS.length - 1, Math.max(0, Math.floor(((y + 1) / 2 + wave * 0.25 + ripple * 2) * SURFACE_COLORS.length)));
+        plot(x * d, y * d, z * d, dot, SURFACE_COLORS[ci], 1 + talk * 0.5);
       }
 
       for (let k = 0; k < RIBBONS; k++) {
@@ -173,7 +191,7 @@ export default function Orb({
           for (let j = 0; j < RIBBON_POINTS; j++) {
             const u = (j / RIBBON_POINTS) * Math.PI * 2;
             const off =
-              0.28 * Math.sin(2 * u + t * (0.7 + k * 0.13) + k * 1.7) +
+              (1 + talk * 0.8) * 0.28 * Math.sin(2 * u + t * (0.7 + k * 0.13) + k * 1.7) +
               0.09 * Math.sin(5 * u - t * 1.2 + k) +
               (s - STRANDS / 2) * 0.022;
             const bx = Math.cos(u) * e1[0] + Math.sin(u) * e2[0] + n[0] * off;
@@ -184,7 +202,7 @@ export default function Orb({
             // Ribbons fade in and out along their length, like wisps.
             const wisp = Math.max(0, Math.sin(u * 2 + t * 0.6 + k * 2.1));
             if (wisp < 0.05) continue;
-            plot((bx / l) * r, (by / l) * r, (bz / l) * r, dot * 0.85, color, wisp * (1 + energy * 0.5));
+            plot((bx / l) * r, (by / l) * r, (bz / l) * r, dot * 0.85, color, wisp * (1 + energy * 0.5 + talk * 0.8));
           }
         }
       }

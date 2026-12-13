@@ -15,6 +15,8 @@ type Props = {
   status: VoiceStatus;
   conversationId: string | null;
   speaking: boolean;
+  /** How loud Vero's voice is right now (read every frame by the orb). */
+  speakingLevel?: () => number;
   /** Vero is writing a reply. */
   busy: boolean;
   /** Something waits for the user's approval on the screen. */
@@ -64,6 +66,16 @@ export default function CallScreen(p: Props) {
     onError: setError,
   });
   const { listen, close } = voice;
+  // The orb reads loudness every frame: Vero's voice while it speaks, else the microphone.
+  const micLevel = useRef(0);
+  useEffect(() => {
+    micLevel.current = voice.level;
+  }, [voice.level]);
+  const { speaking, speakingLevel } = p;
+  const orbLevel = useCallback(
+    () => (speaking ? Math.min(1, (speakingLevel?.() ?? 0) * 5) : Math.min(1, micLevel.current * 8)),
+    [speaking, speakingLevel],
+  );
 
   // The microphone follows the call: open while it's on and not muted.
   useEffect(() => {
@@ -175,7 +187,6 @@ export default function CallScreen(p: Props) {
                 : "Listening…"
               : "Go ahead, I'm listening";
   const heard = voice.live || p.lastHeard;
-  const scale = 1 + Math.min(0.25, voice.level * 2.5);
   const big = "flex h-14 min-w-14 items-center justify-center rounded-full px-5 text-sm font-medium disabled:opacity-40";
 
   return (
@@ -191,12 +202,11 @@ export default function CallScreen(p: Props) {
       </div>
 
       <div className="flex flex-col items-center gap-6">
-        <div
-          className={`rounded-full transition-transform duration-100 ${voice.recording ? "ring-4 ring-violet-500/40" : p.speaking ? "ring-4 ring-cyan-400/30" : ""}`}
-          style={{ transform: `scale(${voice.recording ? scale : 1})` }}
-        >
-          <Orb state={p.busy || voice.transcribing || p.speaking ? "thinking" : "idle"} className="h-52 w-52 sm:h-64 sm:w-64" />
-        </div>
+        <Orb
+          state={p.speaking ? "speaking" : p.busy || voice.transcribing ? "thinking" : p.started && !muted ? "listening" : "idle"}
+          level={orbLevel}
+          className="h-52 w-52 sm:h-64 sm:w-64"
+        />
         <p role="status" aria-live="polite" data-testid="call-state" className="text-lg font-medium text-white">
           {state}
         </p>
