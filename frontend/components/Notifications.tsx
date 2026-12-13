@@ -156,6 +156,10 @@ export function NotificationSettingsForm() {
   const [code, setCode] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [quiet, setQuiet] = useState({ start: "", end: "" });
+  const [phone, setPhone] = useState("");
+  const [phoneCode, setPhoneCode] = useState("");
+  const [calling, setCalling] = useState(false);
+  const [callName, setCallName] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const r = await notifyApi.settings();
@@ -331,6 +335,137 @@ export function NotificationSettingsForm() {
                 Confirm
               </button>
             </form>
+          )}
+        </div>
+      )}
+
+      {s.calls_available && (
+        <div className="space-y-2" aria-label="Urgent calls">
+          <p className="font-medium">Urgent calls</p>
+          <p className="text-xs text-zinc-500">
+            Vero phones you only for things you mark <strong>Urgent: call me</strong> (a watcher, or someone you&apos;re
+            waiting on), at most 3 times a day. It says only a short line of its own (&quot;Ada replied, about the
+            contract&quot;), never text from an email or a page. The call goes through the call provider this server uses.
+          </p>
+          {s.phone && s.phone_verified ? (
+            <>
+              <p className="text-xs text-emerald-500">
+                Confirmed: <strong>{s.phone}</strong>
+              </p>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={s.calls_enabled}
+                  disabled={busy}
+                  onChange={(e) => void run(async () => void (await notifyApi.save({ calls_enabled: e.target.checked })))}
+                />
+                Call me for urgent things
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={s.call_at_night}
+                  disabled={busy}
+                  onChange={(e) => void run(async () => void (await notifyApi.save({ call_at_night: e.target.checked })))}
+                />
+                Even during quiet hours
+              </label>
+              <form
+                className="flex gap-2"
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  void run(async () => (await notifyApi.save({ call_name: callName ?? s.call_name }), "Saved."));
+                }}
+              >
+                <input
+                  className={field}
+                  aria-label="What Vero calls you"
+                  placeholder="What Vero calls you, like Jordan"
+                  maxLength={40}
+                  value={callName ?? s.call_name}
+                  onChange={(e) => setCallName(e.target.value)}
+                />
+                <button type="submit" className={`${btn} shrink-0`} disabled={busy}>
+                  Save
+                </button>
+              </form>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={busy}
+                  onClick={() => void run(async () => (await notifyApi.testCall(), "Calling you now."))}
+                >
+                  Test call
+                </button>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={busy}
+                  onClick={() => void run(async () => (await notifyApi.removePhone(), "Number removed. Vero won't call."))}
+                >
+                  Remove number
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <form
+                className="flex gap-2"
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  void run(async () => {
+                    await notifyApi.setPhone(phone);
+                    setCalling(true);
+                    return "Vero is calling you to read out a 6-digit code.";
+                  });
+                }}
+              >
+                <input
+                  className={field}
+                  type="tel"
+                  autoComplete="tel"
+                  aria-label="Phone number"
+                  placeholder="+234 801 234 5678"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  required
+                />
+                <button type="submit" className={`${btn} shrink-0`} disabled={busy}>
+                  Call me with a code
+                </button>
+              </form>
+              {(calling || (s.phone && !s.phone_verified)) && (
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e: FormEvent) => {
+                    e.preventDefault();
+                    void run(async () => {
+                      await notifyApi.verifyPhone(phoneCode.trim());
+                      setPhoneCode("");
+                      setCalling(false);
+                      return "Number confirmed. Urgent calls are on.";
+                    });
+                  }}
+                >
+                  <input
+                    className={field}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="\d{6}"
+                    maxLength={6}
+                    aria-label="Code from the call"
+                    placeholder="6-digit code"
+                    value={phoneCode}
+                    onChange={(e) => setPhoneCode(e.target.value)}
+                    required
+                  />
+                  <button type="submit" className={`${btn} shrink-0`} disabled={busy}>
+                    Confirm
+                  </button>
+                </form>
+              )}
+            </>
           )}
         </div>
       )}

@@ -188,6 +188,7 @@ def create_watcher(db: Session, settings: Settings, user: User, data: dict[str, 
         near=data["near"] if data["kind"] == "price" else None,
         interval_minutes=data["interval_minutes"],
         next_check_at=datetime.now(UTC),  # first look right away: it sets the baseline
+        urgent=bool(data.get("urgent")),
     )
     db.add(w)
     db.flush()
@@ -218,6 +219,8 @@ def update_watcher(db: Session, settings: Settings, w: Watcher, changes: dict[st
     if what_changed:  # watching something else: start again from a fresh look
         w.last_hash = w.last_value = w.snapshot = None
         w.next_check_at = datetime.now(UTC)
+    if changes.get("urgent") is not None:
+        w.urgent = bool(changes["urgent"])
     if "enabled" in changes and changes["enabled"] is not None:
         w.enabled = bool(changes["enabled"])
         if w.enabled:

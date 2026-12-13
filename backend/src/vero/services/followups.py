@@ -43,7 +43,12 @@ def _aware(dt: datetime) -> datetime:
 
 
 async def check_replies(
-    database: Database, settings: Settings, user_id: str, *, transport: Any = None
+    database: Database,
+    settings: Settings,
+    user_id: str,
+    *,
+    transport: Any = None,
+    notifier: Any = None,
 ) -> int | None:
     """Mark open follow-ups whose person has emailed since. Returns how many were found,
     or None when Gmail isn't connected or can't be read."""
@@ -90,5 +95,7 @@ async def check_replies(
                     f.replied_at = utcnow()
                     audit(db, user_id, "follow_up.replied", follow_up=f.id)
                     fire_event(db, user_id, "reply", f.id)  # a "when they reply" task
+                    if f.urgent and notifier is not None:  # told at once (and a call)
+                        notifier.follow_up_replied(db, f)
             db.commit()
     return len(found)

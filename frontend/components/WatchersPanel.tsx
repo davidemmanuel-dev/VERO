@@ -59,6 +59,7 @@ function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: ()
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">{w.name}</span>
         {!w.enabled && <span className="rounded-full bg-white/10 px-2 text-xs text-zinc-400">Paused</span>}
+        {w.urgent && <span className="rounded-full bg-red-500/15 px-2 text-xs text-red-300">Urgent</span>}
         {w.unseen > 0 && (
           <span className="rounded-full bg-amber-400 px-1.5 text-xs font-semibold text-amber-950">{w.unseen} new</span>
         )}
@@ -76,6 +77,15 @@ function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: ()
         <button type="button" disabled={busy} onClick={() => void act(() => api.checkWatcher(w.id))} className={chip}>
           Check now
         </button>
+        <label className="flex items-center gap-1 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            checked={w.urgent}
+            disabled={busy}
+            onChange={(e) => void act(() => api.editWatcher(w.id, { urgent: e.target.checked }))}
+          />
+          Urgent: call me
+        </label>
         {!arming && (
           <button type="button" disabled={busy} onClick={() => setArming(true)} className={chip}>
             When it changes…

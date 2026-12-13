@@ -148,6 +148,7 @@ class FollowUpIn(BaseModel):
     what: str = Field(min_length=1, max_length=300)
     nudge_after_days: int = Field(default=3, ge=1, le=60)
     email: Email = Field(default=None, max_length=200)
+    urgent: bool = False
 
 
 class FollowUpPatch(BaseModel):
@@ -156,6 +157,7 @@ class FollowUpPatch(BaseModel):
     nudge_after_days: int | None = Field(default=None, ge=1, le=60)
     email: Email = Field(default=None, max_length=200)
     done: bool | None = None
+    urgent: bool | None = None
 
 
 class FollowUpOut(BaseModel):
@@ -166,6 +168,7 @@ class FollowUpOut(BaseModel):
     email: str | None
     replied_at: Utc | None
     done: bool
+    urgent: bool = False
     created_at: Utc
     done_at: Utc | None
 
@@ -224,6 +227,7 @@ def create_follow_up(
         what=what,
         nudge_after_days=body.nudge_after_days,
         email=body.email,
+        urgent=body.urgent,
     )
     db.add(f)
     db.flush()
@@ -248,6 +252,8 @@ def edit_follow_up(
         f.nudge_after_days = body.nudge_after_days
     if "email" in body.model_fields_set and body.email != f.email:
         f.email, f.replied_at = body.email, None  # a new address: look again
+    if body.urgent is not None:
+        f.urgent = body.urgent
     if body.done is not None and body.done != f.done:
         f.done, f.done_at = body.done, (datetime.now(UTC) if body.done else None)
         if f.done and f.replied_at is None:
@@ -375,6 +381,7 @@ async def check_follow_up_replies(request: Request, user: User = Depends(current
         state.settings,
         user.id,
         transport=state.chat.tool_context_overrides.get("google_transport"),
+        notifier=state.notify,
     )
     return CheckOut(replied=n or 0, connected=n is not None)
 

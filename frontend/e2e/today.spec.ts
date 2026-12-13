@@ -94,6 +94,11 @@ test("today: waiting on someone, and the news briefing needs web search", async 
   await waiting.getByRole("button", { name: "Check for replies" }).click();
   await expect(waiting.getByRole("status")).toHaveText("Connect Gmail in Settings to notice replies.");
 
+  // Urgent: a reply would be told at once (and a call, if calls are set up).
+  await item.getByRole("checkbox", { name: "Urgent: call me" }).click();
+  await expect(item.getByRole("checkbox", { name: "Urgent: call me" })).toBeChecked();
+  await expect(item).toContainText("Urgent");
+
   // "When they reply…": a task that waits for her reply instead of a time.
   await item.getByRole("button", { name: "When they reply…" }).click();
   const arm = item.getByRole("form", { name: `When Ada ${stamp} replies, then` });

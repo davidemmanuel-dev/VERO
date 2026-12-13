@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from vero.config import Settings
 from vero.db import Database
 from vero.models import (
+    FollowUp,
     Notification,
     NotifySettings,
     PushSubscription,
@@ -45,6 +46,7 @@ from vero.models import (
 )
 from vero.net.ssrf import safe_transport
 from vero.notify import webpush
+from vero.notify.calls import Caller, CallError, clean_number
 from vero.security.redact import redact
 
 log = logging.getLogger("vero.notify")
@@ -55,6 +57,9 @@ KEEP_DAYS = 30
 CODE_MINUTES = 15
 CODES_PER_HOUR = 5
 EMAIL_RE = re.compile(r"^[^@\s\"<>,;]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+# Urgent calls: at most this many in a day (a runaway rule can't ring all night), and a
+# number is tried once per alert (an unanswered call isn't repeated).
+MAX_CALLS_PER_DAY = 3
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 EmailSender = Callable[[str, str, str], Awaitable[None]]
@@ -133,6 +138,7 @@ class NotifyService:
         self.email_sender: EmailSender | None = smtp_sender(settings)
         self._vapid: webpush.Vapid | None = None
         self._wake = asyncio.Event()
+        self.caller = Caller(settings)
 
     # -- what is available ----------------------------------------------------------------
     @property
@@ -177,11 +183,15 @@ class NotifyService:
         body: str = "",
         link: str = "/",
         channels: list[str] | None = None,
+        urgent: bool = False,
     ) -> Notification:
-        """Adds a notification (the caller commits) and wakes the sender."""
+        """Adds a notification (the caller commits) and wakes the sender. `urgent`: also a
+        phone call, if the user turned calls on and confirmed their number."""
         s = self.prefs(db, user_id)
         wanted = s.channels if channels is None else channels
         pending = [c for c in dict.fromkeys(wanted) if c in self.channels_available()]
+        if urgent and self.can_call(s):
+            pending.append("call")
         if not link.startswith("/") or link.startswith("//"):
             link = "/"
         n = Notification(
@@ -211,6 +221,15 @@ class NotifyService:
             db, task.user_id, "task", f"{task.name}", body, link, channels=task.notify_channels
         )
 
+    def can_call(self, s: NotifySettings) -> bool:
+        return bool(self.caller.available and s.calls_enabled and s.phone and s.phone_verified)
+
+    def follow_up_replied(self, db: Session, f: FollowUp) -> None:
+        """Only for an urgent follow-up: the user asked to hear at once."""
+        self.notify(db, f.user_id, "reply", f"{f.who} replied",
+                    f"About: {f.what}. Vero didn't open the email.", "/?panel=today",
+                    urgent=True)  # fmt: skip
+
     def watcher_saw(self, db: Session, w: Watcher, kind: str) -> None:
         body = {
             "changed": "The page changed.",
@@ -219,8 +238,9 @@ class NotifyService:
             "paused": "Paused after checks failed.",
         }.get(kind, "Something changed.")
         self.notify(
-            db, w.user_id, "watcher", w.name, body, "/?panel=watchers", channels=w.notify_channels
-        )
+            db, w.user_id, "watcher", w.name, body, "/?panel=watchers",
+            channels=w.notify_channels, urgent=w.urgent and kind != "paused",
+        )  # fmt: skip
 
     # -- email address --------------------------------------------------------------------
     async def start_email(self, user_id: str, address: str) -> None:
@@ -263,6 +283,78 @@ class NotifyService:
             raise NotifyError("Wrong code")
         s.email_verified, s.code_hash, s.code_expires_at = True, None, None
 
+    # -- phone number ---------------------------------------------------------------------
+    def _count_code(self, s: NotifySettings, now: datetime) -> None:
+        window = s.codes_window
+        if window is None or now - _aware(window) > timedelta(hours=1):
+            s.codes_window, s.codes_sent = now, 0
+        if s.codes_sent >= CODES_PER_HOUR:
+            raise NotifyError("Too many codes or test calls; try again in an hour")
+        s.codes_sent += 1
+
+    async def start_phone(self, user_id: str, raw: str) -> None:
+        """Calls the number and reads out a code; it's confirmed when the code comes back."""
+        if not self.caller.available:
+            raise NotifyError("Calls aren't set up on this server")
+        try:
+            number = clean_number(raw)
+        except CallError as exc:
+            raise NotifyError(str(exc)) from None
+        now = datetime.now(UTC)
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        with self.db.session() as db:
+            s = self.prefs(db, user_id)
+            self._count_code(s, now)
+            s.phone, s.phone_verified = number, False
+            s.phone_code_hash = _hash(code)
+            s.phone_code_expires_at = now + timedelta(minutes=CODE_MINUTES)
+            s.phone_code_attempts = 0
+            db.commit()
+        digits = ", ".join(code)
+        try:
+            await self.caller.call(number, f"This is Vero. Your code is {digits}.")
+        except CallError as exc:
+            raise NotifyError(str(exc)) from None
+
+    def verify_phone(self, db: Session, user_id: str, code: str) -> None:
+        s = self.prefs(db, user_id)
+        now = datetime.now(UTC)
+        if not s.phone_code_hash or not s.phone_code_expires_at:
+            raise NotifyError("No code is waiting; ask for a new call")
+        if now > _aware(s.phone_code_expires_at):
+            raise NotifyError("No code is waiting; ask for a new call")
+        if s.phone_code_attempts >= 5:
+            raise NotifyError("Too many wrong codes; ask for a new call")
+        s.phone_code_attempts += 1
+        if not hmac.compare_digest(s.phone_code_hash, _hash(code.strip())):
+            raise NotifyError("Wrong code")
+        s.phone_verified, s.phone_code_hash, s.phone_code_expires_at = True, None, None
+        s.calls_enabled = True  # confirming the number is asking for calls
+
+    def forget_phone(self, db: Session, user_id: str) -> None:
+        s = self.prefs(db, user_id)
+        s.phone = s.phone_code_hash = s.phone_code_expires_at = None
+        s.phone_verified = s.calls_enabled = False
+
+    async def test_call(self, user_id: str) -> None:
+        with self.db.session() as db:
+            s = self.prefs(db, user_id)
+            if not (s.phone and s.phone_verified):
+                raise NotifyError("Confirm your number first")
+            self._count_code(s, datetime.now(UTC))
+            number, words = s.phone, self._words(s, "This is a test call",
+                                                 "Calls from Vero work.")  # fmt: skip
+            db.commit()
+        try:
+            await self.caller.call(number, words)
+        except CallError as exc:
+            raise NotifyError(str(exc)) from None
+
+    @staticmethod
+    def _words(s: NotifySettings, title: str, body: str) -> str:
+        name = one_line(s.call_name or "", 40) or "there"
+        return f"Hello {name}. This is Vero. {title}. {body} Open Vero when you can."
+
     # -- sending ----------------------------------------------------------------------------
     async def _push(self, db: Session, n: Notification) -> None:
         subs = list(
@@ -298,6 +390,21 @@ class NotifyService:
         text = f"{n.title}\n{n.body}\n\nOpen Vero: {url}\n"
         await self.email_sender(s.email, f"Vero: {n.title}", text)
 
+    async def _call(self, db: Session, n: Notification) -> None:
+        s = self.prefs(db, n.user_id)
+        if not self.can_call(s) or not s.phone:
+            raise NotifyError("Calls are off")
+        await self.caller.call(s.phone, self._words(s, n.title, n.body))
+
+    def _calls_today(self, db: Session, user_id: str, now: datetime) -> int:
+        recent = db.scalars(
+            select(Notification.delivered).where(
+                Notification.user_id == user_id,
+                Notification.created_at > now - timedelta(days=1),
+            )
+        )
+        return sum(1 for d in recent if (d or {}).get("call") == "sent")
+
     async def _telegram(self, db: Session, n: Notification) -> None:
         link = db.scalar(select(TelegramLink).where(TelegramLink.user_id == n.user_id))
         if link is None or self.telegram is None or not self.telegram.available:
@@ -321,13 +428,25 @@ class NotifyService:
             for n in waiting:
                 if not n.pending:
                     continue
-                if in_quiet_hours(self.prefs(db, n.user_id), now):
-                    n.delivered = {**n.delivered, **{c: "held (quiet hours)" for c in n.pending}}
-                    continue
-                left: list[str] = []
-                senders = {"push": self._push, "email": self._email, "telegram": self._telegram}
+                prefs = self.prefs(db, n.user_id)
+                now_list = list(n.pending)
+                held: list[str] = []
+                if in_quiet_hours(prefs, now):
+                    # An urgent call may ring at night if the user said so; the rest waits.
+                    night = ["call"] if prefs.call_at_night and "call" in n.pending else []
+                    held = [c for c in n.pending if c not in night]
+                    now_list = night
+                    n.delivered = {**n.delivered, **{c: "held (quiet hours)" for c in held}}
+                    if not now_list:
+                        continue
+                left: list[str] = list(held)
+                senders = {"push": self._push, "email": self._email,
+                           "telegram": self._telegram, "call": self._call}  # fmt: skip
                 done = dict(n.delivered)
-                for ch in n.pending:
+                for ch in now_list:
+                    if ch == "call" and self._calls_today(db, n.user_id, now) >= MAX_CALLS_PER_DAY:
+                        done[ch] = f"skipped ({MAX_CALLS_PER_DAY} calls in a day)"
+                        continue
                     send = senders[ch]
                     try:
                         await send(db, n)
@@ -335,9 +454,14 @@ class NotifyService:
                         sent += 1
                     except Exception as exc:  # one channel failing must not stop the others
                         done[ch] = f"failed: {redact(str(exc))[:120]}"
-                        left.append(ch)
-                n.attempts += 1
+                        if ch != "call":  # a call is tried once
+                            left.append(ch)
+                    if ch == "call":
+                        n.delivered = dict(done)
+                        db.flush()  # counted for the next alert in this round
                 n.delivered = done
+                if now_list:
+                    n.attempts += 1
                 n.pending = left if n.attempts < MAX_ATTEMPTS else []
             db.commit()
         return sent

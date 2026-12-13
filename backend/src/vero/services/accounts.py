@@ -24,6 +24,7 @@ from vero.models import (
     KnowledgeBase,
     Memory,
     Message,
+    NotifySettings,
     Preset,
     ShareLink,
     Skill,
@@ -144,6 +145,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
         select(ShareLink).where(ShareLink.user_id == user.id).order_by(ShareLink.created_at)
     )
     audit = db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id))
+    prefs = db.get(NotifySettings, user.id)
     return {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
@@ -248,6 +250,17 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             }
             for g in goals
         ],
+        "urgent_calls": (
+            {
+                "phone": prefs.phone,
+                "phone_verified": prefs.phone_verified,
+                "calls_enabled": prefs.calls_enabled,
+                "call_at_night": prefs.call_at_night,
+                "call_name": prefs.call_name,
+            }
+            if prefs is not None
+            else None
+        ),
         "follow_ups": [
             {
                 "who": f.who,
@@ -255,6 +268,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "email": f.email,
                 "replied_at": _iso(f.replied_at),
                 "done": f.done,
+                "urgent": f.urgent,
                 "created_at": _iso(f.created_at),
                 "done_at": _iso(f.done_at),
             }

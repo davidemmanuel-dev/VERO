@@ -366,7 +366,21 @@ function FollowUps({
                 {f.replied_at && (
                   <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">Replied</span>
                 )}
+                {f.urgent && !f.replied_at && (
+                  <span className="ml-2 rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-300">Urgent</span>
+                )}
               </span>
+              {f.email && !f.replied_at && (
+                <label className="flex items-center gap-1 text-xs text-zinc-400">
+                  <input
+                    type="checkbox"
+                    checked={f.urgent}
+                    disabled={busy}
+                    onChange={(e) => void act(() => api.editFollowUp(f.id, { urgent: e.target.checked }))}
+                  />
+                  Urgent: call me
+                </label>
+              )}
               {f.email && !f.replied_at && arming !== f.id && (
                 <button type="button" disabled={busy} onClick={() => setArming(f.id)} className={chip}>
                   When they reply…

@@ -192,6 +192,11 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     # Web Push: who runs this server (mailto: or https:); defaults to the public origin.
     vapid_subject: str | None = None
+    # Urgent calls (notify/calls.py): Twilio phones the number each user confirmed with a
+    # spoken code, only for things they marked urgent. Off unless all three are set.
+    twilio_account_sid: str | None = Field(default=None, pattern=r"^AC[0-9a-fA-F]{32}$")
+    twilio_auth_token: SecretStr | None = None
+    twilio_from: str | None = Field(default=None, pattern=r"^\+[1-9]\d{7,14}$")
     code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     code_timeout_seconds: int = Field(default=60, ge=5, le=600)
     code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")

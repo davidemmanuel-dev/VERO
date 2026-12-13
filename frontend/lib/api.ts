@@ -196,6 +196,8 @@ export type FollowUp = {
   email: string | null;
   replied_at: string | null;
   done: boolean;
+  /** A reply is told at once, with a call if calls are on. */
+  urgent: boolean;
   created_at: string;
   done_at: string | null;
 };
@@ -285,6 +287,7 @@ export type Watcher = {
   failures: number;
   unseen: number;
   notify_channels: NotifyChannel[] | null;
+  urgent: boolean;
 };
 export type WatcherBody = {
   url?: string;
@@ -295,6 +298,8 @@ export type WatcherBody = {
   near?: string | null;
   interval_minutes?: number;
   enabled?: boolean;
+  /** Vero calls when it sees what it watches for (if calls are on). */
+  urgent?: boolean;
 };
 export type WatchEvent = {
   id: string;
@@ -741,9 +746,9 @@ export const api = {
   goalProgress: (id: string, text: string) => request<Goal>("POST", `/api/goals/${id}/progress`, { text }),
   deleteGoal: (id: string) => request<void>("DELETE", `/api/goals/${id}`),
   followUps: () => request<FollowUp[]>("GET", "/api/follow-ups"),
-  createFollowUp: (body: { who: string; what: string; nudge_after_days?: number; email?: string }) =>
+  createFollowUp: (body: { who: string; what: string; nudge_after_days?: number; email?: string; urgent?: boolean }) =>
     request<FollowUp>("POST", "/api/follow-ups", body),
-  editFollowUp: (id: string, body: { who?: string; what?: string; nudge_after_days?: number; done?: boolean }) =>
+  editFollowUp: (id: string, body: { who?: string; what?: string; nudge_after_days?: number; done?: boolean; urgent?: boolean }) =>
     request<FollowUp>("PATCH", `/api/follow-ups/${id}`, body),
   deleteFollowUp: (id: string) => request<void>("DELETE", `/api/follow-ups/${id}`),
   todayAgenda: (tz: string) =>
@@ -1010,6 +1015,13 @@ export type NotifySettings = {
   telegram_paired: boolean;
   push_key: string;
   browsers: { id: string; label: string }[];
+  /** Urgent calls: the server has a call provider; your confirmed number and choices. */
+  calls_available: boolean;
+  phone: string | null;
+  phone_verified: boolean;
+  calls_enabled: boolean;
+  call_at_night: boolean;
+  call_name: string;
 };
 
 export type UsageRow = { cost_usd: number; calls: number; input_tokens: number; output_tokens: number };
@@ -1081,7 +1093,11 @@ export const notifyApi = {
   list: () => request<{ items: AppNotification[]; unread: number }>("GET", "/api/notifications"),
   markRead: () => request<void>("POST", "/api/notifications/read"),
   settings: () => request<NotifySettings>("GET", "/api/notifications/settings"),
-  save: (body: Partial<Pick<NotifySettings, "channels" | "quiet_start" | "quiet_end" | "timezone">>) =>
+  save: (
+    body: Partial<
+      Pick<NotifySettings, "channels" | "quiet_start" | "quiet_end" | "timezone" | "calls_enabled" | "call_at_night" | "call_name">
+    >,
+  ) =>
     request<NotifySettings>("PUT", "/api/notifications/settings", body),
   subscribe: (body: { endpoint: string; p256dh: string; auth: string; label: string }) =>
     request<void>("POST", "/api/notifications/push", body),
@@ -1089,6 +1105,10 @@ export const notifyApi = {
   removeBrowser: (id: string) => request<void>("DELETE", `/api/notifications/push/${encodeURIComponent(id)}`),
   setEmail: (email: string) => request<void>("POST", "/api/notifications/email", { email }),
   verifyEmail: (code: string) => request<void>("POST", "/api/notifications/email/verify", { code }),
+  setPhone: (phone: string) => request<void>("POST", "/api/notifications/phone", { phone }),
+  verifyPhone: (code: string) => request<void>("POST", "/api/notifications/phone/verify", { code }),
+  removePhone: () => request<void>("DELETE", "/api/notifications/phone"),
+  testCall: () => request<void>("POST", "/api/notifications/phone/test"),
   test: () => request<void>("POST", "/api/notifications/test"),
   setChannels: (kind: "task" | "watcher", id: string, channels: NotifyChannel[] | null) =>
     request<void>("PUT", `/api/notifications/channels/${kind}/${encodeURIComponent(id)}`, { channels }),
