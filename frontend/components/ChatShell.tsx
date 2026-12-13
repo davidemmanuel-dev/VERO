@@ -19,6 +19,7 @@ import {
   streamMessage,
   type StreamEvent,
   voiceApi,
+  notifyApi,
   researchApi,
   type ResearchStatus,
   type VoiceStatus,
@@ -357,7 +358,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       (v) => {
         setVoice(v);
         if (v.tts !== "off")
-          speakerRef.current = new Speaker(v.tts, (t, signal) => voiceApi.speak(t, signal, speakChatRef.current), setSpeaking);
+          speakerRef.current = new Speaker(
+            v.tts,
+            (t, signal) => voiceApi.speak(t, signal, speakChatRef.current),
+            setSpeaking,
+            (m) => setError(m),
+          );
       },
       () => setVoice(null),
     );
@@ -1147,6 +1153,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         opts.target,
         opts.artifactId,
         opts.research,
+        opts.speak,
       );
       await loadChats();
       if (isNew && !temporary) void pollTitle(chatId);
@@ -1268,6 +1275,36 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const empty = messages.length === 0;
   const isTemporary = active ? active.temporary : temporary;
   const isPrivate = active ? !!active.private : privateNew;
+  // A call opens with a hello, spoken at once (no model involved): "Yo Jordan, how you
+  // doing?". The name is the one chosen for calls in Notifications, else the username.
+  const callName = useRef<string | null>(null);
+  const greeted = useRef(false);
+  useEffect(() => {
+    if (!call.open || !call.started) {
+      greeted.current = false;
+      return;
+    }
+    if (greeted.current) return;
+    greeted.current = true;
+    const speaker = isPrivate && voice?.tts === "server" ? null : speakerRef.current;
+    if (!speaker) return;
+    const say = (name: string) => {
+      const n = name ? ` ${name}` : "";
+      const lines = call.wake
+        ? [`Yo${n}, how you doing?`, `Hey${n}, what's up?`, `Yo${n}, I'm here. What's good?`]
+        : [`Hey${n}, how you doing?`, `Yo${n}, what's up?`, `Hey${n}, I'm listening. What's on your mind?`];
+      speaker.say([lines[Math.floor(Math.random() * lines.length)]]);
+    };
+    if (callName.current !== null) return say(callName.current);
+    const fallback = user.username ? user.username[0].toUpperCase() + user.username.slice(1) : "";
+    notifyApi
+      .settings()
+      .then((s) => s.call_name?.trim() || fallback, () => fallback)
+      .then((name) => {
+        callName.current = name;
+        say(name);
+      });
+  }, [call.open, call.started, call.wake, isPrivate, voice?.tts, user.username]);
 
   // "Hey Vero": off until switched on, on this browser tab only (kept across reloads of the
   // tab, never across devices). While on, and no call is open, the on-device detector listens
@@ -2302,6 +2339,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                     stopReplying();
                   }}
                   onError={(m) => setError(m)}
+                  onActivate={() => speakerRef.current?.unlock()}
                 />
               )}
               <span className="hidden min-w-0 truncate text-[11px] text-zinc-500 md:inline">
@@ -2507,6 +2545,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           }}
           onEnd={() => setCall({ open: false, started: false, wake: false })}
           idleEnd={call.wake ? 20 : undefined}
+          problem={error}
         />
       )}
       {shareOpen && active && (

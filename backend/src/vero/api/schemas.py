@@ -284,6 +284,8 @@ class SendIn(In):
     artifact_id: ObjId | None = None
     # Deep Research: answer with a researched report instead of a normal reply.
     research: bool = False
+    # Said aloud and answered aloud (a call, Hey Vero, the mic): a short spoken reply.
+    spoken: bool = False
 
 
 class RetryIn(In):

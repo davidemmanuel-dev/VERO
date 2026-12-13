@@ -188,6 +188,10 @@ class Settings(BaseSettings):
     elevenlabs_stt_model: str = "scribe_v2"
     elevenlabs_tts_model: str = "eleven_flash_v2_5"  # lowest latency, multilingual
     elevenlabs_voice_id: str = ""
+    # Live transcription while you talk (ElevenLabs realtime). The words appear as you
+    # speak and the full text is ready the moment you stop. Off: one upload after you stop.
+    elevenlabs_live: bool = True
+    elevenlabs_live_model: str = "scribe_v2_realtime"
     voice_max_seconds: int = Field(default=120, ge=5, le=600)
     # "Hey Vero": your trained openWakeWord model (.onnx). Unset: <data_dir>/hey_vero.onnx if
     # it exists. Detection runs in the browser; this file is only sent to signed-in users.

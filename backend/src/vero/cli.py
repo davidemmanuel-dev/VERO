@@ -1,5 +1,7 @@
 """Command line: `vero` runs the server; `vero backup`, `vero verify` and `vero restore` manage
-encrypted backups. The backup passphrase is read from VERO_BACKUP_KEY only, never from an
+encrypted backups; `vero voicecheck` tries the voice services and the AI.
+
+The backup passphrase is read from VERO_BACKUP_KEY only, never from an
 argument, so it doesn't show in the process list or shell history."""
 
 from __future__ import annotations
@@ -36,11 +38,18 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("restore", help="restore a backup into a new or empty folder")
     r.add_argument("archive", type=Path)
     r.add_argument("--to", type=Path, required=True, help="the new data folder")
+    c = sub.add_parser("voicecheck", help="try the voice services and the AI, with timings")
+    c.add_argument("--model", help="the chat model to try (default VERO_DEFAULT_MODEL)")
+    c.add_argument("--name", default="Jordan", help="the name Vero calls you in the test")
     args = parser.parse_args(argv)
 
     if args.command in (None, "serve"):
         serve()
         return 0
+    if args.command == "voicecheck":
+        from vero.voicecheck import run
+
+        return run(args.model, args.name)
 
     from vero.config import Settings
     from vero.services import backup

@@ -955,7 +955,7 @@ export type TurnTarget =
   | { kind: "retry"; messageId: number };
 
 /** POST a message and parse the text/event-stream reply incrementally. */
-export type VoiceStatus = { stt: boolean; tts: "off" | "browser" | "server"; max_seconds: number; keep_recordings: boolean; read_aloud: boolean; wake?: boolean };
+export type VoiceStatus = { stt: boolean; tts: "off" | "browser" | "server"; max_seconds: number; keep_recordings: boolean; read_aloud: boolean; wake?: boolean; live?: boolean };
 
 export type ResearchStatus = { available: boolean; web: boolean; max_questions: number; max_sources: number; max_budget_usd: number };
 export const researchApi = {
@@ -1292,6 +1292,7 @@ export async function streamMessage(
   target: TurnTarget = { kind: "continue" },
   artifactId?: string,
   research = false,
+  spoken = false,
 ): Promise<void> {
   const retry = target.kind === "retry";
   const url = retry ? `/api/chats/${chatId}/messages/${target.messageId}/retry` : `/api/chats/${chatId}/messages`;
@@ -1304,6 +1305,8 @@ export async function streamMessage(
         ...(target.kind === "edit" ? { parent_id: target.parentId } : {}),
         ...(artifactId ? { artifact_id: artifactId } : {}),
         ...(research ? { research: true } : {}),
+        // Said aloud and answered aloud: a short, quick, conversational reply.
+        ...(spoken && !research ? { spoken: true } : {}),
       };
   const res = await fetch(url, {
     method: "POST",

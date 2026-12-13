@@ -59,10 +59,14 @@ class FakeProvider:
             yield Reasoning(f"Considered: {request.user_message[:60]}")
         names = ", ".join(d.name for d in request.documents)
         doc_note = f" [documents: {names}]" if names else ""
+        said = request.user_message
+        if said.startswith("<voice_call>"):  # a spoken turn's note (services/spoken.py)
+            said = said.split("</voice_call>", 1)[-1].strip()
+            doc_note += " [spoken]"
         reply = (
             MARKDOWN_REPLY
             if request.model == "markdown"
-            else f"Echo: {request.user_message} (history={len(request.history)})"
+            else f"Echo: {said} (history={len(request.history)})"
             + (f" [images: {', '.join(i.name for i in request.images)}]" if request.images else "")
             + doc_note
             + (" [summary]" if "<conversation_summary>" in request.system_extra else "")

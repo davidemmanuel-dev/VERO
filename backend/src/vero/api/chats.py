@@ -311,6 +311,7 @@ async def send_message(
         parent_id=parent,
         artifact_id=body.artifact_id,
         research=body.research,
+        spoken=body.spoken,
     )
 
 
@@ -334,6 +335,7 @@ async def _turn_response(
     retry_of: int | None = None,
     artifact_id: str | None = None,
     research: bool = False,
+    spoken: bool = False,
 ) -> StreamingResponse:
     try:
         events = await request.app.state.chat.run_turn(
@@ -346,6 +348,7 @@ async def _turn_response(
             retry_of=retry_of,
             artifact_id=artifact_id,
             research=research,
+            spoken=spoken and not research,
         )
     except (
         AttachmentError,

@@ -9,6 +9,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
+from dataclasses import replace
 from typing import Any, cast
 
 from sqlalchemy import select
@@ -75,6 +76,7 @@ from vero.services.prefs import Prefs
 from vero.services.research import RESEARCH_TOOLS
 from vero.services.router import Route, classify
 from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
+from vero.services.spoken import caller_name, spoken_block
 
 # parent_id value for "continue the branch being shown" (message ids are positive).
 CURRENT_BRANCH = -1
@@ -259,6 +261,7 @@ class ChatService:
         only_tools: list[str] | None = None,
         artifact_id: str | None = None,
         research: bool = False,
+        spoken: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield SSE-ready events: start, [compacting, compacted], delta*, then done or error.
 
@@ -291,7 +294,7 @@ class ChatService:
                 user_id, conversation_id, content, retry_of
             )  # PromptError
         route = None
-        if not research:
+        if not research and not spoken:  # a spoken turn can't wait for a routing call
             route = await self._auto_route(
                 user_id, conversation_id, content, len(attachment_ids or []), retry_of
             )
@@ -309,6 +312,7 @@ class ChatService:
             artifact_id=artifact_id,
             research=research,
             route=route,
+            spoken=spoken,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
@@ -396,6 +400,7 @@ class ChatService:
         artifact_id: str | None = None,
         research: bool = False,
         route: Route | None = None,
+        spoken: bool = False,
     ) -> dict[str, Any]:
         if research:
             if not self.settings.enable_research or unattended is not None:
@@ -473,6 +478,21 @@ class ChatService:
                 show_reasoning=show_reasoning,
             )
             self_check_pref = str(user and self.prefs.value(db, user, "chat.self_check"))
+            if spoken:
+                # Said aloud: answer at once with the chat's own model, no thinking pass
+                # and no second-opinion check, which would leave the caller in silence.
+                tm = replace(
+                    turn_mode(
+                        "quick",
+                        model_id,
+                        self.registry.models(),
+                        max_budget_usd=self.settings.max_budget_usd,
+                        deep_max_budget_usd=self.settings.deep_max_budget_usd,
+                        show_reasoning=False,
+                    ),
+                    model_id=model_id,
+                )
+                self_check_pref = "off"
             if tm.model_id != model_id:
                 if conv.private and not self.registry.is_local(tm.model_id):
                     # Never leave the local model in a private chat, whatever the mode.
@@ -561,6 +581,8 @@ class ChatService:
                         )
             if artifact_id and runtime is not None and "artifact_update" in runtime.tools:
                 model_text += artifacts_svc.turn_note(db, user_id, conv.id, artifact_id)
+            if spoken:
+                model_text = spoken_block(caller_name(db, user)) + model_text
 
             summary, upto_id = summary_info(conv, {m.id for m in base})
             shown = _turns(base, upto_id)
