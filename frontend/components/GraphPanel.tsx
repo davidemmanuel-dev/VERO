@@ -46,8 +46,26 @@ function day(iso: string | null): string {
   return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
-/** "Ada works on Apollo · 5 Jan 2026" */
-function FactText({ r, names }: { r: GraphRelation; names: Map<string, string> }) {
+/** A fact in a few words, for "led to by" lists: "Ada works on Apollo". */
+export function factLabel(r: GraphRelation, names: Map<string, string>): string {
+  const parts = [names.get(r.subject_id) ?? "?", predLabel(r.predicate)];
+  if (r.object_id) parts.push(names.get(r.object_id) ?? "?");
+  if (r.value) parts.push(`"${r.value}"`);
+  return parts.join(" ").slice(0, 90);
+}
+
+/** "Ada works on Apollo · 5 Jan 2026", then why: its reason and the fact that led to it. */
+function FactText({
+  r,
+  names,
+  facts,
+}: {
+  r: GraphRelation;
+  names: Map<string, string>;
+  /** Saved facts by id, to show what led to this one. */
+  facts?: Map<string, GraphRelation>;
+}) {
+  const cause = r.because_id ? facts?.get(r.because_id) : undefined;
   return (
     <span>
       <span className="font-medium text-zinc-100">{names.get(r.subject_id) ?? "?"}</span> {predLabel(r.predicate)}{" "}
@@ -55,6 +73,13 @@ function FactText({ r, names }: { r: GraphRelation; names: Map<string, string> }
       {r.object_id && r.value ? " · " : ""}
       {r.value && <span>&ldquo;{r.value}&rdquo;</span>}
       {r.happened_at && <span className="text-zinc-500"> · {day(r.happened_at)}</span>}
+      {(r.reason || cause) && (
+        <span className="block text-xs text-zinc-400">
+          {r.reason && <>Because: {r.reason}</>}
+          {r.reason && cause && " · "}
+          {cause && <>Led to by: {factLabel(cause, names)}</>}
+        </span>
+      )}
     </span>
   );
 }
@@ -97,6 +122,7 @@ export default function GraphPanel({ onClose, onChanged }: Props) {
   const saved = (data?.entities ?? []).filter((e) => e.status === "active");
   const pending = (data?.relations ?? []).filter((r) => r.status === "pending");
   const facts = (data?.relations ?? []).filter((r) => r.status === "active");
+  const factMap = new Map(facts.map((r) => [r.id, r]));
 
   return (
     <div
@@ -145,7 +171,7 @@ export default function GraphPanel({ onClose, onChanged }: Props) {
                     r.flagged ? "border-amber-400/40 bg-amber-500/5" : "border-white/10 bg-white/[0.03]"
                   }`}
                 >
-                  <FactText r={r} names={names} />
+                  <FactText r={r} names={names} facts={factMap} />
                   {r.flagged && (
                     <p className="mt-1 text-xs text-amber-200/90">
                       Suggested after Vero read a web page or document. Save it only if you actually told Vero this.
@@ -240,6 +266,7 @@ export default function GraphPanel({ onClose, onChanged }: Props) {
                 entity={e}
                 facts={facts.filter((r) => r.subject_id === e.id || r.object_id === e.id)}
                 names={names}
+                factMap={factMap}
                 editing={editing === e.id}
                 busy={busy}
                 onEdit={(on) => setEditing(on ? e.id : null)}
@@ -248,7 +275,7 @@ export default function GraphPanel({ onClose, onChanged }: Props) {
             ))}
         </ul>
 
-        <AddForms entities={saved} busy={busy} act={act} />
+        <AddForms entities={saved} facts={facts} busy={busy} act={act} />
       </div>
     </div>
   );
@@ -258,6 +285,7 @@ function EntityRow({
   entity: e,
   facts,
   names,
+  factMap,
   editing,
   busy,
   onEdit,
@@ -266,6 +294,7 @@ function EntityRow({
   entity: GraphEntity;
   facts: GraphRelation[];
   names: Map<string, string>;
+  factMap: Map<string, GraphRelation>;
   editing: boolean;
   busy: boolean;
   onEdit: (on: boolean) => void;
@@ -345,7 +374,7 @@ function EntityRow({
           {facts.map((r) => (
             <li key={r.id} className="flex items-center gap-2 text-sm text-zinc-300">
               <span className="min-w-0 flex-1">
-                <FactText r={r} names={names} />
+                <FactText r={r} names={names} facts={factMap} />
               </span>
               <button
                 type="button"
@@ -367,13 +396,18 @@ function EntityRow({
 
 function AddForms({
   entities,
+  facts,
   busy,
   act,
 }: {
   entities: GraphEntity[];
+  facts: GraphRelation[];
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<void>;
 }) {
+  const names = new Map(entities.map((e) => [e.id, e.name]));
+  const [reason, setReason] = useState("");
+  const [because, setBecause] = useState("");
   const [name, setName] = useState("");
   const [kind, setKind] = useState<GraphKind>("person");
   const [subject, setSubject] = useState("");
@@ -411,10 +445,20 @@ function AddForms({
         onSubmit={(ev) => {
           ev.preventDefault();
           void act(() =>
-            api.addGraphRelation({ subject_id: subject, predicate, object_id: object || null, value, when: when || null }),
+            api.addGraphRelation({
+              subject_id: subject,
+              predicate,
+              object_id: object || null,
+              value,
+              when: when || null,
+              reason,
+              because: because || null,
+            }),
           ).then(() => {
             setValue("");
             setWhen("");
+            setReason("");
+            setBecause("");
           });
         }}
       >
@@ -446,6 +490,24 @@ function AddForms({
         </select>
         <input aria-label="Detail" className={field} value={value} maxLength={300} placeholder="Detail, e.g. the decision" onChange={(x) => setValue(x.target.value)} />
         <input aria-label="Date" type="date" className={field} value={when} onChange={(x) => setWhen(x.target.value)} />
+        <input
+          aria-label="Why (optional)"
+          className={field}
+          value={reason}
+          maxLength={300}
+          placeholder="Why, e.g. cheaper and fewer outages"
+          onChange={(x) => setReason(x.target.value)}
+        />
+        {facts.length > 0 && (
+          <select aria-label="Led to by" className={field} value={because} onChange={(x) => setBecause(x.target.value)}>
+            <option value="">Not caused by another fact</option>
+            {facts.map((r) => (
+              <option key={r.id} value={r.id}>
+                {factLabel(r, names)}
+              </option>
+            ))}
+          </select>
+        )}
         <button type="submit" disabled={busy || !subject || (!object && !value.trim())} className={chip}>
           Add fact
         </button>

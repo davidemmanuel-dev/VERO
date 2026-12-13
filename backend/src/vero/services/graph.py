@@ -121,6 +121,59 @@ def get_relation(db: Session, user_id: str, rid: str) -> GraphRelation:
     return r
 
 
+CAUSE_DEPTH = 3  # how far back a "why" question follows causes
+_REF = re.compile(r"^\[?(?:f:)?([0-9a-f]{6,32})\]?$")
+
+
+def short_ref(r: GraphRelation) -> str:
+    """How a fact is named to the model (and the user): f: and the first 8 characters."""
+    return f"f:{r.id[:8]}"
+
+
+def resolve_cause(
+    db: Session, user_id: str, ref: str | None, for_id: str | None = None
+) -> str | None:
+    """The id of the earlier fact `ref` names ("f:1a2b3c4d" or a full id), or None for no
+    cause. It must be one of the user's saved facts, and following causes from it must not
+    lead back to `for_id` (a fact can't be its own cause)."""
+    if ref is None or not ref.strip():
+        return None
+    m = _REF.match(ref.strip().lower())
+    if not m:
+        raise MemoryRejected(
+            'Name the earlier fact by its id from a graph query, e.g. "f:1a2b3c4d".'
+        )
+    found = [
+        r
+        for r in db.scalars(
+            select(GraphRelation).where(
+                GraphRelation.user_id == user_id,
+                GraphRelation.status == "active",
+                GraphRelation.id.startswith(m.group(1)),
+            )
+        )
+    ]
+    if len(found) != 1:
+        raise MemoryRejected("That earlier fact wasn't found among your saved facts.")
+    cause = found[0]
+    seen: set[str] = set()
+    cur: GraphRelation | None = cause
+    while cur is not None and cur.id not in seen:
+        if for_id is not None and cur.id == for_id:
+            raise MemoryRejected("A fact can't be (even indirectly) its own cause.")
+        seen.add(cur.id)
+        cur = db.get(GraphRelation, cur.because_id) if cur.because_id else None
+    return cause.id
+
+
+def _unlink(db: Session, rel_ids: set[str]) -> None:
+    """Facts that named one of these as their cause lose the link (the words stay)."""
+    if not rel_ids:
+        return
+    for r in db.scalars(select(GraphRelation).where(GraphRelation.because_id.in_(rel_ids))):
+        r.because_id = None
+
+
 def entities(db: Session, user_id: str, status: str | None = None) -> list[GraphEntity]:
     q = select(GraphEntity).where(GraphEntity.user_id == user_id)
     if status:
@@ -174,6 +227,8 @@ def propose(
     value: str | None = None,
     when: str | None = None,
     description: str | None = None,
+    reason: str | None = None,
+    because: str | None = None,
     conversation_id: str | None,
     flagged: bool,
     auto_save: bool = False,
@@ -187,6 +242,8 @@ def propose(
         o_kind = _kind(object_kind or "other") if o_name else None
         val = _check_optional(value, MAX_VALUE, proposal=True)
         desc = _check_optional(description, MAX_DESCRIPTION, proposal=True)
+        why = _check_optional(reason, MAX_VALUE, proposal=True)
+        cause = resolve_cause(db, user_id, because)
         happened = parse_when(when)
         if not o_name and not val:
             raise MemoryRejected("Say what it relates to: another entry or a short value.")
@@ -201,7 +258,7 @@ def propose(
                     )
                 )
             )
-            text = " ".join(x for x in (s_name, o_name, val) if x)
+            text = " ".join(x for x in (s_name, o_name, val, why) if x)
             if grounding(text, said) < GROUNDING_MIN:
                 raise MemoryRejected(
                     "Not saved: after reading a web page or document, you can only suggest "
@@ -261,6 +318,8 @@ def propose(
         predicate=pred,
         object_id=obj.id if obj else None,
         value=val,
+        reason=why,
+        because_id=cause,
         happened_at=happened,
         status=status,
         source="assistant",
@@ -347,11 +406,15 @@ def add_relation(
     object_id: str | None = None,
     value: str = "",
     when: str | None = None,
+    reason: str = "",
+    because: str | None = None,
 ) -> GraphRelation:
     get_entity(db, user_id, subject_id)
     if object_id:
         get_entity(db, user_id, object_id)
     val = _check_optional(value, MAX_VALUE, proposal=False)
+    why = _check_optional(reason, MAX_VALUE, proposal=False)
+    cause = resolve_cause(db, user_id, because)
     if not object_id and not val:
         raise MemoryRejected("Say what it relates to: another entry or a short value.")
     if _count(db, GraphRelation, user_id) >= MAX_RELATIONS:
@@ -362,6 +425,8 @@ def add_relation(
         predicate=_predicate(predicate),
         object_id=object_id,
         value=val,
+        reason=why,
+        because_id=cause,
         happened_at=parse_when(when),
         status="active",
         source="user",
@@ -381,7 +446,10 @@ def edit_relation(
     value: str | None = None,
     when: str | None = None,
     clear_when: bool = False,
+    reason: str | None = None,
+    because: str | None = None,
 ) -> GraphRelation:
+    """`because`: an earlier fact's id, or "" to remove the link; None leaves it."""
     if predicate is not None:
         r.predicate = _predicate(predicate)
     if value is not None:
@@ -392,6 +460,10 @@ def edit_relation(
         r.happened_at = None
     elif when is not None:
         r.happened_at = parse_when(when)
+    if reason is not None:
+        r.reason = _check_optional(reason, MAX_VALUE, proposal=False)
+    if because is not None:
+        r.because_id = resolve_cause(db, user_id, because, for_id=r.id)
     r.updated_at = utcnow()
     audit(db, user_id, "graph.relation_edited", relation=r.id)
     return r
@@ -399,8 +471,10 @@ def edit_relation(
 
 def delete_entity(db: Session, user_id: str, e: GraphEntity) -> None:
     """Deletes the entry and every fact that names it."""
+    gone = {r.id for r in relations(db, user_id) if e.id in (r.subject_id, r.object_id)}
+    _unlink(db, gone)
     for r in relations(db, user_id):
-        if e.id in (r.subject_id, r.object_id):
+        if r.id in gone:
             db.delete(r)
     db.flush()  # the facts first, then the entry they named
     db.delete(e)
@@ -408,6 +482,7 @@ def delete_entity(db: Session, user_id: str, e: GraphEntity) -> None:
 
 
 def delete_relation(db: Session, user_id: str, r: GraphRelation) -> None:
+    _unlink(db, {r.id})
     db.delete(r)
     audit(db, user_id, "graph.relation_deleted", relation=r.id)
 
@@ -431,6 +506,7 @@ def merge(db: Session, user_id: str, keep: GraphEntity, drop: GraphEntity) -> Gr
             r.object_id = keep.id
         sig = (r.subject_id, r.predicate, r.object_id, key(r.value))
         if sig in seen or r.subject_id == r.object_id:
+            _unlink(db, {r.id})
             db.delete(r)
         else:
             seen.add(sig)
@@ -572,5 +648,38 @@ def describe(db: Session, user_id: str, rels: list[GraphRelation]) -> list[str]:
             if r.happened_at
             else (f" (noted {_when(r).date().isoformat()})")
         )
-        lines.append(f"- {names.get(r.subject_id, '?')} {r.predicate} {what}{dated}")
+        why = f" because: {r.reason}" if r.reason else ""
+        lines.append(
+            f"- [{short_ref(r)}] {names.get(r.subject_id, '?')} {r.predicate} {what}{dated}{why}"
+        )
     return lines
+
+
+def causes(db: Session, user_id: str, r: GraphRelation) -> list[GraphRelation]:
+    """The saved facts that led to `r`, earliest first, at most CAUSE_DEPTH steps back."""
+    chain: list[GraphRelation] = []
+    seen = {r.id}
+    cur = r
+    while cur.because_id and len(chain) < CAUSE_DEPTH:
+        prev = db.get(GraphRelation, cur.because_id)
+        if prev is None or prev.user_id != user_id or prev.status != "active" or prev.id in seen:
+            break
+        chain.append(prev)
+        seen.add(prev.id)
+        cur = prev
+    chain.reverse()
+    return chain
+
+
+def explain(db: Session, user_id: str, rels: list[GraphRelation]) -> list[str]:
+    """For "why" questions: each fact with what led to it, causes first."""
+    out: list[str] = []
+    for r in rels:
+        before = causes(db, user_id, r)
+        lines = describe(db, user_id, [*before, r])
+        if len(lines) == 1:
+            out.append(lines[0] + ("" if r.reason else " (no cause recorded)"))
+            continue
+        out.append(lines[0])
+        out += ["    → led to: " + x[2:] for x in lines[1:]]
+    return out

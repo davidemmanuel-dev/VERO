@@ -1068,6 +1068,18 @@ shell tools. Vero disables all of that explicitly:
   attachments, cache reads and writes from Claude recorded and shown, caching turned off
   flagged in the dashboard and the log.
 
+- ✅ (Smarter 2) **Why and when in the knowledge graph (causal facts).**
+  - A fact may carry a `reason` (checked like any value: secrets refused, and for the
+    model's suggestions instruction-like text refused and, after outside content, only the
+    user's own words) and `because_id`, an earlier fact that led to it.
+  - `because` must name one of the user's own **saved** facts (an id or `f:` plus its first
+    8 characters, matched within the user's facts only); a link that would make a fact its
+    own cause, directly or through others, is refused. Deleting a fact, or an entry with its
+    facts, or merging, clears links to it (the database also does, `ON DELETE SET NULL`).
+  - "Why" answers follow at most 3 causes back, only through the user's active facts.
+    Suggested facts with a reason or cause still wait for review like any suggestion.
+  - *Tests:* `test_why_questions_follow_causes_first`, `test_causes_are_checked` and the
+    graph e2e.
 - ✅ (Smarter 1) **Deep Research.**
   - The plan (the sub-questions) is made from the question the user typed only: no earlier
     messages and no outside content, so nothing injected can choose the searches.

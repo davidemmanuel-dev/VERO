@@ -1,11 +1,12 @@
 """Knowledge graph tools: suggest a dated fact about a person, project, place,
 organisation or goal (the user reviews it), and ask questions of the approved facts,
-including "when" questions ("what did I decide about X last month")."""
+including "when" questions ("what did I decide about X last month") and "why" questions
+(a fact can record its reason and the earlier fact that led to it: the causal view)."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import Field
@@ -43,6 +44,17 @@ class GraphPropose(ToolArgs):
     description: str | None = Field(
         default=None, max_length=graph.MAX_DESCRIPTION, description="Who/what the subject is"
     )
+    reason: str | None = Field(
+        default=None,
+        max_length=graph.MAX_VALUE,
+        description="Why, in the user's words, if they said (e.g. the decision's reason)",
+    )
+    because: str | None = Field(
+        default=None,
+        max_length=40,
+        description="The earlier saved fact that led to this one, by its id from a graph query, "
+        'e.g. "f:1a2b3c4d"',
+    )
 
 
 class GraphQuery(ToolArgs):
@@ -52,6 +64,11 @@ class GraphQuery(ToolArgs):
     until: str | None = Field(default=None, max_length=40, description="YYYY-MM-DD")
     last_days: int | None = Field(
         default=None, ge=1, le=3650, description='Only the last N days, e.g. 31 for "last month"'
+    )
+    intent: Literal["what", "when", "why", "who"] = Field(
+        default="what",
+        description="what: newest first. when: a timeline, oldest first. why: each fact with "
+        "the earlier facts that led to it, causes first. who: grouped by person or thing.",
     )
 
 
@@ -73,6 +90,8 @@ async def _propose(ctx: ToolContext, a: GraphPropose) -> str:
                 value=a.value,
                 when=a.when,
                 description=a.description,
+                reason=a.reason,
+                because=a.because,
                 conversation_id=ctx.conversation_id,
                 flagged=bool(ctx.extra.get("tainted")),
                 auto_save=bool(ctx.extra.get("graph_auto_save")),
@@ -122,18 +141,44 @@ async def _query(ctx: ToolContext, a: GraphQuery) -> str:
             query_vector=vector,
             model=getattr(embedder, "model", None),
         )
-        lines = graph.describe(db, ctx.user_id, rels)
+        order = "newest first"
+        if a.intent == "when":
+            rels.reverse()
+            order = "a timeline, oldest first"
+            lines = graph.describe(db, ctx.user_id, rels)
+        elif a.intent == "why":
+            order = "each with what led to it, causes first"
+            lines = graph.explain(db, ctx.user_id, rels[:10])
+        elif a.intent == "who":
+            order = "grouped by who or what they are about"
+            lines = _grouped(db, ctx.user_id, rels)
+        else:
+            lines = graph.describe(db, ctx.user_id, rels)
     head = f"Today is {now.date().isoformat()}."
     if not lines:
         return f"{head} No saved facts match."
-    return f"{head} Saved facts, newest first:\n" + "\n".join(lines)
+    return f"{head} Saved facts, {order}:\n" + "\n".join(lines)
+
+
+def _grouped(db: Any, user_id: str, rels: list[Any]) -> list[str]:
+    by: dict[str, list[Any]] = {}
+    for r in rels:
+        by.setdefault(r.subject_id, []).append(r)
+    out: list[str] = []
+    for subject_id, group in by.items():
+        name = graph.get_entity(db, user_id, subject_id).name
+        out.append(f"{name}:")
+        out += ["  " + x for x in graph.describe(db, user_id, group)]
+    return out
 
 
 GRAPH_PROPOSE = ToolSpec(
     "memory_graph_propose",
     "Suggest a fact for the user's knowledge graph: people, projects, places, organisations "
     "and goals, and how they relate (works_on, decided, prefers, deadline, related_to), with "
-    "a date when there is one. The user reviews it before it is saved.",
+    'a date when there is one. When the user says why ("because ..."), put it in reason; '
+    "if an earlier saved fact led to this one, give its id in because. The user reviews it "
+    "before it is saved.",
     GraphPropose,
     # Only creates a suggestion; nothing is used until the user approves it.
     "safe",
@@ -144,7 +189,9 @@ GRAPH_QUERY = ToolSpec(
     "memory_graph_query",
     "Look up saved facts about the user's people, projects, places, organisations and goals: "
     "who works on what, decisions, preferences, deadlines. Filter by name, relation and time "
-    '(since/until dates, or last_days for "last week" / "last month").',
+    '(since/until dates, or last_days for "last week" / "last month"). Set intent: "why" '
+    'for why/what-caused questions (causes are shown before effects), "when" for a '
+    'timeline, "who" to group by person or thing. Each fact has an id like [f:1a2b3c4d].',
     GraphQuery,
     "safe",
     _query,

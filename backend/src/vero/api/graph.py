@@ -45,6 +45,8 @@ class RelationOut(BaseModel):
     predicate: str
     object_id: str | None
     value: str
+    reason: str
+    because_id: str | None
     happened_at: datetime | None
     status: str
     source: str
@@ -78,6 +80,9 @@ class RelationIn(BaseModel):
     object_id: ObjId | None = None
     value: str = Field(default="", max_length=graph.MAX_VALUE)
     when: str | None = Field(default=None, max_length=40)
+    reason: str = Field(default="", max_length=graph.MAX_VALUE)
+    # An earlier saved fact that led to this one (its id, or "f:" and the first 8 characters).
+    because: str | None = Field(default=None, max_length=40)
 
 
 class RelationPatch(BaseModel):
@@ -85,6 +90,8 @@ class RelationPatch(BaseModel):
     value: str | None = Field(default=None, max_length=graph.MAX_VALUE)
     when: str | None = Field(default=None, max_length=40)
     clear_when: bool = False
+    reason: str | None = Field(default=None, max_length=graph.MAX_VALUE)
+    because: str | None = Field(default=None, max_length=40)  # "" removes the link
 
 
 class MergeIn(BaseModel):
@@ -194,7 +201,15 @@ def add_relation(
 ) -> RelationOut:
     try:
         r = graph.add_relation(
-            db, user.id, body.subject_id, body.predicate, body.object_id, body.value, body.when
+            db,
+            user.id,
+            body.subject_id,
+            body.predicate,
+            body.object_id,
+            body.value,
+            body.when,
+            reason=body.reason,
+            because=body.because,
         )
     except (MemoryRejected, GraphNotFound) as exc:
         raise _bad(exc) from None
@@ -219,6 +234,8 @@ def edit_relation(
             value=body.value,
             when=body.when,
             clear_when=body.clear_when,
+            reason=body.reason,
+            because=body.because,
         )
     except (MemoryRejected, GraphNotFound) as exc:
         raise _bad(exc) from None
