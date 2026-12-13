@@ -137,8 +137,8 @@ def _candidates(db: Session, user_id: str, now: datetime) -> list[dict[str, Any]
                     "sensitive": False,
                 }
             )
-            continue
-        since = _aware(f.created_at) or now
+        # A reply restarts the clock: still nothing settled N days after it, nudge again.
+        since = _aware(f.replied_at) or _aware(f.created_at) or now
         quiet = (now - since).days
         if quiet >= max(1, f.nudge_after_days):
             out.append(

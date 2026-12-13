@@ -89,3 +89,26 @@ def test_replies_are_checked_per_person(app: FastAPI, owner: TestClient, fake: F
     owner.post("/api/follow-ups/check")
     assert not [q for q in fake.requests if q.url.path.endswith("/messages")]  # not bea's
     assert owner.patch(f"/api/follow-ups/{fid}", json={"done": True}).status_code == 404
+
+
+def test_a_reply_restarts_the_nudge_clock(app: FastAPI, owner: TestClient) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from vero.models import FollowUp, User
+    from vero.services import suggestions as sug
+
+    now = datetime.now(UTC)
+    with app.state.db.session() as db:
+        uid = db.query(User).filter_by(username="owner").one().id
+        old = now - timedelta(days=20)
+        db.add(FollowUp(user_id=uid, who="Ada", what="a", created_at=old,
+                        replied_at=now - timedelta(days=1)))  # fmt: skip
+        db.add(FollowUp(user_id=uid, who="Bob", what="b", created_at=old,
+                        replied_at=now - timedelta(days=5)))  # fmt: skip
+        db.commit()
+        sug.refresh(db, uid, now)
+        db.commit()
+        titles = [s.title for s in sug.list_new(db, uid, include_sensitive=False)]
+    assert not any(t.startswith("Still waiting on Ada") for t in titles)  # heard 1 day ago
+    assert any(t.startswith("Still waiting on Bob") and "5 days" in t for t in titles)
+    assert sum("emailed you since" in t for t in titles) == 2
