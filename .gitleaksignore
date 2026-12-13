@@ -1,0 +1,7 @@
+# Findings checked by hand and known not to be secrets. One fingerprint per line
+# (commit:file:rule:line), so the same value anywhere else is still reported.
+# Add a line only after checking the value is fake; never to silence a real key
+# (rotate it instead: it stays in the history).
+
+# A made-up AWS key that test_redact_removes_secrets checks is redacted.
+603acd5bd806bb62969b6eee653c2e611e2cf203:backend/tests/test_units.py:aws-access-token:21

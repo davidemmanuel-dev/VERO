@@ -49,7 +49,10 @@ flowchart LR
   `/api/*` is rewritten to the API container, so there is no CORS and cookies stay first-party.
 - **api** (FastAPI, SQLAlchemy 2, Alembic): auth (invites, 2FA), account export and
   deletion, chats, presets, search, model routing.
-  Chat replies stream as Server-Sent Events. Vero's database is the source of truth for
+  Chat replies stream as Server-Sent Events. Each reply runs as a server task, not tied
+  to the request: its events are numbered and kept for 5 minutes after it ends, so a
+  dropped connection resumes with `GET /api/chats/{id}/stream?after=N` (or `Last-Event-ID`);
+  `POST /api/chats/{id}/stop` ends it. Vero's database is the source of truth for
   history; Claude's Agent SDK session id is stored per chat so Claude can resume it.
 - **Providers** share one small interface (`stream`, `complete`, `models`). Models are
   addressed as `<provider>:<model>`, e.g. `claude:claude-opus-5-5` or `ollama:llama3.2`.
@@ -127,8 +130,10 @@ vero/
 | Voice | Push to talk (tap, or hold and release) or hands-free (speech detected automatically), on desktop and phone. A live transcript shows while you talk; replies are read aloud sentence by sentence as they arrive; tap Stop or just start talking to interrupt. Speech to text uses your own server's service (OpenAI-compatible: OpenAI, Groq, or local Whisper/Speaches); speech uses on-device voices or an OpenAI-compatible service (OpenAI, Kokoro, Piper). **Recordings are not kept** unless you turn that on | ✅ Interaction 1 |
 | Artifacts | Documents, tables (CSV export), charts, Mermaid diagrams and small HTML/JS apps open in a panel beside the chat. Edit them yourself or press "Ask Vero to change"; every change is a version you can compare (line diff) and restore. HTML and diagrams run only in a **sandboxed frame with no cookies, no access to Vero and no network** | ✅ Interaction 3 |
 | Code runner | Vero runs Python (pandas, numpy, matplotlib, openpyxl) on CSV, Excel and JSON files attached to the chat and shows the printed results and charts. Each run is a fresh container: **no network, read-only, only the chosen files, CPU/memory/time limits, unprivileged user**. It asks first, showing the code; you can trust one chat so it stops asking. Off by default | ✅ Interaction 4 |
+| Interaction | Install as an app (phone home screen, desktop window) and share to Vero from any app's share sheet (text, links, photos, documents): a new message is filled in for you to check and send | ✅ Finish 3 |
 | Proactive | Notifications: a bell with everything (tasks that ran, watcher news, reminders that are due). Also sent to your browsers (Web Push, encrypted end to end), an email address you confirm with a code, or Telegram; each task and watcher picks its channels; quiet hours hold them until morning. The text is written by Vero's own templates, never by a web page or an email | ✅ Proactive 7 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
+| Chat | Resumable replies: a reply keeps being written on the server when you close the tab, lose the connection, switch chats or lock your phone. Opening the chat again (on any device) picks it up where it is, with nothing lost or repeated; only **Stop** ends it, and what was written so far is kept | ✅ Finish 1 |
 
 ## Configuration
 
@@ -389,6 +394,20 @@ Push works only over https (or on localhost). Email needs `VERO_SMTP_*`; the add
 only after the person types the 6-digit code sent to it. Telegram uses the paired account.
 A task or watcher can pick its own channel in its panel ("Notify: …").
 
+### Install as an app, and share to Vero
+
+Vero can be installed like an app: on Android, Chrome's menu → **Install app** (or **Add to
+Home screen**); on desktop Chrome or Edge, the install icon in the address bar; on iPhone,
+Safari's Share → **Add to Home Screen**. It opens in its own window with Vero's icon.
+
+Once installed on Android (or ChromeOS/desktop Chrome), **Vero appears in the share sheet**:
+share a link, some text, photos or documents (PDF, Word, text, CSV, JSON…, up to 10 files)
+from any app and Vero opens a new chat with them filled in. **Nothing is sent until you
+press Send.** iPhone doesn't let web apps receive shares yet.
+
+Both need https (Tailscale's `https://…ts.net` name works) or localhost. If a share arrives
+before Vero has been opened once in that browser, Vero says so: open it, then share again.
+
 ### Backups
 
 Set `VERO_BACKUP_KEY` and the server writes an encrypted backup of the database and the data
@@ -456,8 +475,19 @@ cd frontend && npm ci --ignore-scripts && npm run dev   # http://localhost:3000
 cd frontend && npm run build && npx playwright test
 ```
 
-CI (`.github/workflows/ci.yml`) runs ruff, mypy, pytest, pip-audit, eslint, the Next
-build, npm audit, Playwright, and a `docker compose` smoke test.
+CI (`.github/workflows/ci.yml`) runs a secret scan of the whole git history (gitleaks),
+ruff, mypy, pytest, pip-audit, eslint, the Next build, npm audit, Playwright, and a
+`docker compose` smoke test.
+
+Scan for secrets before you push (works the same on Windows, macOS and Linux):
+
+```bash
+docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact /repo
+```
+
+If it finds a real key, don't just delete it: it stays in the git history. Revoke it at the
+provider, make a new one and keep it only in `.env`. A value that is known to be fake (test
+data) can be listed by its fingerprint in `.gitleaksignore`.
 
 ## Research
 

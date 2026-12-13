@@ -59,6 +59,7 @@ from vero.services import alerts, backup
 from vero.services.accounts import issue_setup_token
 from vero.services.audit import audit
 from vero.services.chat import ChatService
+from vero.services.replies import ReplyHub
 from vero.services.sync import SyncRunner
 from vero.services.tasks import TaskRunner
 from vero.services.telegram import TelegramService
@@ -222,6 +223,7 @@ def create_app(
         sweeper.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await sweeper
+        await app.state.replies.shutdown()  # each reply in progress keeps what it has
         await app.state.chat.wait_for_background()
         await app.state.knowledge.wait_idle()
         db.engine.dispose()
@@ -245,6 +247,8 @@ def create_app(
     hooks, app.state.hooks_status = build_hooks(settings.hooks_config_path, db)
     app.state.hooks_signature = _signature(settings.hooks_config_path)
     app.state.mcp = McpManager(settings, db, box=app.state.secret_box, registry=registry)
+    # Replies run as background jobs a dropped connection can pick up again.
+    app.state.replies = ReplyHub()
     app.state.chat = ChatService(
         db, registry, settings, hooks=hooks, knowledge=app.state.knowledge, mcp=app.state.mcp
     )

@@ -122,8 +122,19 @@ test("share links: off until the owner allows them; a read-only copy anyone with
   await expect(visitor.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
   await expect(visitor.getByLabel("Message", { exact: true })).toHaveCount(0); // read-only
 
+  // If stopping fails, the dialog says so and stays open: the link still works.
+  await page.route(
+    "**/api/shares/**",
+    (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 500 }) : route.fallback()),
+    { times: 1 },
+  );
+  await dialog.getByRole("button", { name: "Stop sharing this link" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).toBeVisible();
+
   // Stopping the link takes it away.
   await dialog.getByRole("button", { name: "Stop sharing this link" }).click();
+  await expect(dialog).toBeHidden(); // closes once the server has revoked it
   await visitor.reload();
   await expect(visitor.getByText("This link doesn't work")).toBeVisible();
   await ctx.close();
