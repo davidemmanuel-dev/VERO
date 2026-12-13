@@ -336,6 +336,10 @@ class ClaudeProvider:
             out["agents"] = agents
         return out
 
+    def client_for(self, options: Any) -> Any:
+        """A client for these options, not yet started (`async with` starts the CLI)."""
+        return self._client(options)
+
     def _client(self, options: Any) -> Any:
         if self._client_factory is not None:
             return self._client_factory(options)

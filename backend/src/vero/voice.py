@@ -221,6 +221,40 @@ def keyterms(prompt: str | None) -> list[str]:
     return out
 
 
+# ElevenLabs says why it refused in {"detail": {"status": ..., "message": ...}}. Only the
+# status (a short word) and a permission name are kept: never the free text.
+_ELEVEN_WHY = {
+    "invalid_api_key": "ElevenLabs doesn't know this key: copy it again, or make a new one",
+    "missing_permissions": "the key isn't allowed to use {perm}: turn it on for the key in "
+    "ElevenLabs > Developers > API keys",
+    "detected_unusual_activity": "ElevenLabs blocked free-tier use from this connection "
+    "(it does this behind VPNs and proxies): turn the VPN off, or use a paid plan",
+    "quota_exceeded": "the ElevenLabs credit is used up",
+    "voice_not_found": "the voice ID isn't in your ElevenLabs voices",
+}
+_PERMISSION = re.compile(r"permission[s]? ([a-z_]{3,40})")
+
+
+def eleven_error(status_code: int, body: bytes) -> VoiceError:
+    """A VoiceError naming ElevenLabs' reason, when it gives one we know."""
+    status = perm = ""
+    try:
+        detail = json.loads(body or b"{}").get("detail")
+        if isinstance(detail, dict):
+            status = str(detail.get("status", ""))
+            found = _PERMISSION.search(str(detail.get("message", "")))
+            perm = found.group(1) if found else ""
+    except (ValueError, AttributeError):
+        pass
+    why = _ELEVEN_WHY.get(status)
+    if why is None:
+        return VoiceError(f"Speech service error ({status_code})")
+    return VoiceError(
+        f"Speech service error ({status_code}: {status}) — "
+        + why.format(perm=perm.replace("_", " ") or "this")
+    )
+
+
 @dataclass
 class ElevenLabsSTT:
     url: str
@@ -252,7 +286,7 @@ class ElevenLabsSTT:
         except httpx.HTTPError as exc:
             raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
         if r.status_code != 200:
-            raise VoiceError(f"Speech service error ({r.status_code})")
+            raise eleven_error(r.status_code, r.content)
         try:
             text = r.json().get("text", "")
         except (ValueError, AttributeError):
@@ -287,7 +321,7 @@ class ElevenLabsTTS:
                 ) as r,
             ):
                 if r.status_code != 200:
-                    raise VoiceError(f"Speech service error ({r.status_code})")
+                    raise eleven_error(r.status_code, await r.aread())
                 async for chunk in r.aiter_bytes():
                     yield chunk
         except httpx.HTTPError as exc:
@@ -405,8 +439,7 @@ class ElevenLabsLive:
                 proxy=self.proxy,
             )
         except InvalidStatus as exc:
-            code = exc.response.status_code
-            raise VoiceError(f"Speech service error ({code})") from None
+            raise eleven_error(exc.response.status_code, bytes(exc.response.body or b"")) from None
         except (OSError, TimeoutError, InvalidHandshake) as exc:
             raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
         try:
