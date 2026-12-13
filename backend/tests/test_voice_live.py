@@ -361,6 +361,7 @@ def test_voicecheck_reports_each_part_without_secrets(
     for part in ("Vero's voice", "Hearing you (upload)", "Live words", "Vero's answer"):
         assert f"[PASS] {part}" in out, out
     assert standin.KEY not in out and "voice123" not in out
+    assert "Next reply in a call" not in out  # timed for Claude only
     # A wrong voice ID: a clear failure and a hint, still no key.
     standin_env.setenv("VERO_ELEVENLABS_VOICE_ID", "missing")
     assert voicecheck.run() == 1
@@ -410,3 +411,38 @@ def test_elevenlabs_says_why_it_refused_a_key() -> None:
     odd = str(eleven_error(401, b'{"detail": {"status": "<script>", "message": "sk_123"}}'))
     assert odd == "Speech service error (401)"
     assert str(eleven_error(500, b"not json")) == "Speech service error (500)"
+
+
+def test_voicecheck_times_a_calls_next_reply_in_a_started_claude(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    from tests.test_providers import FakeSDKClient, delta, result
+    from vero import voicecheck
+    from vero.config import Settings
+    from vero.providers.claude import ClaudeProvider
+
+    made: list[FakeSDKClient] = []
+
+    def factory(options: Any) -> FakeSDKClient:
+        c = FakeSDKClient(options, [delta("Doing well, Jordan."), result(result="Doing well.")])
+        made.append(c)
+        return c
+
+    provider = ClaudeProvider(["claude-opus-5-5"], tmp_path / "h", tmp_path / "w", None, factory)
+
+    class Registry:
+        def resolve(self, model_id: str) -> tuple[Any, str]:
+            return provider, model_id.split(":", 1)[1]
+
+    monkeypatch.setattr(voicecheck, "build_registry", lambda _settings: Registry())
+    monkeypatch.setattr(voicecheck, "CALL_PAUSE", 0.05)
+    out: list[voicecheck.Check] = []
+    settings = Settings(data_dir=tmp_path / "data")
+    asyncio.run(voicecheck._call(settings, "claude:claude-opus-5-5", "Jordan", out))
+    assert len(out) == 1 and out[0].ok, out
+    assert out[0].name == "Next reply in a call"
+    assert "Claude was already running" in out[0].detail
+    # Two Claude processes: the first reply's, and the one started for the next turn,
+    # which resumed the session and got the second message.
+    assert len(made) == 2
+    assert made[1].options.resume == "sess-123" and "after that" in made[1].prompts[0]
