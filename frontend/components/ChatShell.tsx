@@ -370,6 +370,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => speakerRef.current?.stop();
   }, []);
   const stopSpeaking = useCallback(() => speakerRef.current?.stop(), []);
+  const speakingLevel = useCallback(() => speakerRef.current?.level() ?? 0, []);
   // Call Vero: the full-screen hands-free call. "started": begun by a tap, so sound and the
   // microphone may start (a home-screen shortcut opens it and asks for that tap).
   // "wake": started by "Hey Vero" (it then hangs up by itself after a quiet spell).
@@ -2530,6 +2531,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           status={voice}
           conversationId={activeId}
           speaking={speaking}
+          speakingLevel={speakingLevel}
           busy={sending}
           waiting={approvals.length > 0}
           lastHeard={[...messages].reverse().find((m) => m.role === "user")?.content ?? ""}
