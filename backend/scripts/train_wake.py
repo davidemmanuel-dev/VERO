@@ -67,6 +67,7 @@ def generate(a: argparse.Namespace) -> None:
     model_path = Path(a.psg) / "models" / "en_US-libritts_r-medium.pt"
     model = torch.load(model_path, weights_only=False)
     model.eval()
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     config = json.loads(Path(f"{model_path}.json").read_text())
     voice = config["espeak"]["voice"]
     resample = torchaudio.transforms.Resample(22050, RATE)
@@ -202,6 +203,7 @@ def features(a: argparse.Namespace) -> None:
         for k in range(FEATURES, len(emb) + 1, 4):
             xs.append(emb[k - FEATURES : k])
             ys.append(0)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(a.out, x=np.array(xs, np.float32), y=np.array(ys, np.float32))
     print(f"{a.out}: {int(sum(ys))} positive, {len(ys) - int(sum(ys))} negative windows")
 
@@ -243,6 +245,7 @@ def train(a: argparse.Namespace) -> None:
             total += float(loss)
         print(f"epoch {epoch + 1}/{a.epochs} loss {total / max(1, len(y) // a.batch_size):.4f}")
     model.eval()
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     torch.onnx.export(model, torch.zeros(1, FEATURES, EMB), a.out, input_names=["x"],
                       output_names=["y"], opset_version=13, dynamo=False)  # fmt: skip
     import onnx
