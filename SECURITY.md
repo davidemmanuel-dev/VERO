@@ -149,6 +149,11 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   - **Agenda** (`GET /api/today/agenda`): the same read-only calendar request and meeting
     prep, shown on the user's own screen with no model involved, so sensitive memories are
     included there. Loaded once per opening of the Today panel.
+  - **Drift check (weekly review):** the facts also list decisions from the knowledge graph
+    (approved `decided` facts from the last 90 days, through `graph.query`, so per user and
+    active only), cleaned like every other line. The model still gets no tools; it only
+    words a gentle question about at most one decision. Nothing is changed for the user.
+    *Tests:* `test_the_weekly_review_checks_on_decisions`.
   - **Unread email in the check-in** is off by default (preference `review.inbox`). On,
     the check-in lists the sender and subject of up to 10 unread inbox messages from the
     last day: messages are fetched with `format=metadata` (From and Subject only), never
