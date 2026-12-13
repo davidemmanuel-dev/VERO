@@ -91,6 +91,8 @@ def wake_model(request: Request) -> bytes | None:
     """The operator's "Hey Vero" model, if it looks like one: an ONNX file (a protobuf that
     starts with its IR version) of at most 5 MB. Read fresh, so replacing it needs no restart."""
     path = request.app.state.settings.wake_model_path
+    if path is None:
+        return None
     try:
         if not path.is_file() or not 100 <= path.stat().st_size <= WAKE_MAX_BYTES:
             return None

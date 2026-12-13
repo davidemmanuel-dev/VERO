@@ -370,3 +370,41 @@ def test_the_wake_model_is_served_only_when_installed(
     app.state.voice = build_voice(settings)
     assert owner.get("/api/voice").json()["wake"] is False
     assert owner.get("/api/voice/wake-model").status_code == 404
+
+
+def test_a_wake_model_ships_and_yours_wins(
+    app: FastAPI, owner: TestClient, voice: Voice, tmp_path: Any, monkeypatch: Any
+) -> None:
+    from vero import config
+
+    shipped = tmp_path / "shipped.onnx"
+    shipped.write_bytes((FIXTURES / "wake-never.onnx").read_bytes())
+    monkeypatch.setattr(config, "BUNDLED_WAKE_MODEL", shipped)
+    settings = app.state.settings
+    assert settings.voice_wake_model is None
+    # Nothing of yours in the data folder: the model that ships with Vero.
+    assert settings.wake_model_path == shipped
+    assert owner.get("/api/voice").json()["wake"] is True
+    assert owner.get("/api/voice/wake-model").content == shipped.read_bytes()
+    # Yours, in the data folder, is used instead.
+    mine = settings.data_dir / "hey_vero.onnx"
+    mine.write_bytes((FIXTURES / "wake-always.onnx").read_bytes())
+    assert owner.get("/api/voice/wake-model").content == mine.read_bytes()
+    # VERO_VOICE_WAKE=false: no Hey Vero at all.
+    app.state.settings = settings.model_copy(update={"voice_wake": False})
+    assert owner.get("/api/voice").json()["wake"] is False
+    assert owner.get("/api/voice/wake-model").status_code == 404
+
+
+def test_the_shipped_wake_model_is_the_one_its_notice_describes() -> None:
+    import hashlib
+
+    from vero.api.voice import WAKE_MAX_BYTES
+    from vero.config import BUNDLED_WAKE_MODEL
+
+    data = BUNDLED_WAKE_MODEL.read_bytes()
+    assert 100 <= len(data) <= WAKE_MAX_BYTES  # what the server agrees to send
+    notice = (BUNDLED_WAKE_MODEL.parent / "NOTICE.txt").read_text()
+    assert f"sha256 {hashlib.sha256(data).hexdigest()}" in notice
+    # Calibrated: the app's fixed 0.5 is the operating point the NOTICE reports.
+    assert b"wake_shift" in data and "calibrate --threshold 0.7" in notice

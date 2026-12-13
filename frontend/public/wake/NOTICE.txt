@@ -5,5 +5,6 @@ embedding_model.onnx sha256 70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056c
 
 From openWakeWord v0.5.1 (https://github.com/dscripka/openWakeWord, Apache-2.0); the
 embedding model is a port of Google's speech_embedding (Apache-2.0). Served from Vero's
-own origin; the browser never fetches them from anywhere else. Your own "Hey Vero" model
-is not here: it lives in the server's data directory (see docs/hey-vero.md).
+own origin; the browser never fetches them from anywhere else. The "Hey Vero" model itself
+is not here: the server sends it (backend/src/vero/assets/hey_vero.onnx, or yours from its
+data directory; see docs/hey-vero.md).
