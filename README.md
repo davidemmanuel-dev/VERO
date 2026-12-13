@@ -49,7 +49,10 @@ flowchart LR
   `/api/*` is rewritten to the API container, so there is no CORS and cookies stay first-party.
 - **api** (FastAPI, SQLAlchemy 2, Alembic): auth (invites, 2FA), account export and
   deletion, chats, presets, search, model routing.
-  Chat replies stream as Server-Sent Events. Vero's database is the source of truth for
+  Chat replies stream as Server-Sent Events. Each reply runs as a server task, not tied
+  to the request: its events are numbered and kept for 5 minutes after it ends, so a
+  dropped connection resumes with `GET /api/chats/{id}/stream?after=N` (or `Last-Event-ID`);
+  `POST /api/chats/{id}/stop` ends it. Vero's database is the source of truth for
   history; Claude's Agent SDK session id is stored per chat so Claude can resume it.
 - **Providers** share one small interface (`stream`, `complete`, `models`). Models are
   addressed as `<provider>:<model>`, e.g. `claude:claude-opus-5-5` or `ollama:llama3.2`.
@@ -129,6 +132,7 @@ vero/
 | Code runner | Vero runs Python (pandas, numpy, matplotlib, openpyxl) on CSV, Excel and JSON files attached to the chat and shows the printed results and charts. Each run is a fresh container: **no network, read-only, only the chosen files, CPU/memory/time limits, unprivileged user**. It asks first, showing the code; you can trust one chat so it stops asking. Off by default | ✅ Interaction 4 |
 | Proactive | Notifications: a bell with everything (tasks that ran, watcher news, reminders that are due). Also sent to your browsers (Web Push, encrypted end to end), an email address you confirm with a code, or Telegram; each task and watcher picks its channels; quiet hours hold them until morning. The text is written by Vero's own templates, never by a web page or an email | ✅ Proactive 7 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
+| Chat | Resumable replies: a reply keeps being written on the server when you close the tab, lose the connection, switch chats or lock your phone. Opening the chat again (on any device) picks it up where it is, with nothing lost or repeated; only **Stop** ends it, and what was written so far is kept | ✅ Finish 1 |
 
 ## Configuration
 

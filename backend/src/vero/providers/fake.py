@@ -42,6 +42,7 @@ class FakeProvider:
             ModelInfo(id="fake:markdown", provider="fake", model="markdown", label="Fake markdown"),
             ModelInfo(id="fake:error", provider="fake", model="error", label="Fake error"),
             ModelInfo(id="fake:tools", provider="fake", model="tools", label="Fake tools (test)"),
+            ModelInfo(id="fake:slow", provider="fake", model="slow", label="Fake slow echo (test)"),
         ]
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
@@ -66,9 +67,11 @@ class FakeProvider:
             + doc_note
             + (" [summary]" if "<conversation_summary>" in request.system_extra else "")
         )
+        # "slow" echoes like "echo" but takes a few seconds, for leaving mid-reply in e2e.
+        delay = self.delay or (0.25 if request.model == "slow" else 0.0)
         for i in range(0, len(reply), 8):
-            if self.delay:
-                await asyncio.sleep(self.delay)
+            if delay:
+                await asyncio.sleep(delay)
             yield TextDelta(reply[i : i + 8])
         usage: dict[str, object] = {
             "input_tokens": 100,

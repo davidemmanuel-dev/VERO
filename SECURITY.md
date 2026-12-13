@@ -699,6 +699,13 @@ shell tools. Vero disables all of that explicitly:
 ### T8. Malicious input and denial of service
 - ✅ All request bodies are Pydantic models with `extra="forbid"` and bounded lengths. Messages
   are capped (`VERO_MAX_MESSAGE_CHARS`), and a chat can run only one reply at a time (`409`).
+- ✅ **Resumable replies** keep running when the connection drops, so they are bounded in other
+  ways: one reply per chat (`409`), at most 50,000 events per reply (then it ends with an
+  error), tool approvals time out, and the event log is dropped 5 minutes after the reply ends.
+  Only the chat's owner can follow (`GET …/stream`) or stop (`POST …/stop`, CSRF-checked) a
+  reply; anyone else gets `404`. A dropped connection never stops a reply; Stop does, and the
+  text written so far is saved as "stopped". Replies still running at shutdown are stopped
+  and saved the same way. *Tests:* `backend/tests/test_replies.py`, `e2e/replies.spec.ts`.
 - ✅ Search input can't inject FTS5 syntax: every term is quoted.
   *Test:* `test_search_query_syntax_cannot_break_fts` (7 hostile queries).
 - ✅ Containers have memory and pid limits, `cap_drop: ALL`, `no-new-privileges` and
