@@ -245,6 +245,13 @@ def _mentions(text: str, tokens: set[str]) -> bool:
 PREP_MAX = 3  # linked notes per event
 
 
+def prep_for(
+    db: Session, user_id: str, events: list[CalEvent], now: datetime, include_private: bool
+) -> list[list[str]]:
+    """Public name for the meeting-prep notes of each event (see _prep)."""
+    return _prep(db, user_id, events, now, include_private)
+
+
 def _prep(
     db: Session, user_id: str, events: list[CalEvent], now: datetime, include_private: bool
 ) -> list[list[str]]:
@@ -271,7 +278,7 @@ def _prep(
             found += [
                 f"you noted: {_clean(m.content)}" for m in memories if _mentions(m.content, tokens)
             ]
-        out.append([f"  - prep: {x}" for x in found[:PREP_MAX]])
+        out.append(found[:PREP_MAX])
     return out
 
 
@@ -418,7 +425,7 @@ def gather_morning(
             calendar, _prep(db, user_id, calendar, now, include_private), strict=True
         ):
             lines.append(ev.line)
-            lines += prep
+            lines += [f"  - prep: {x}" for x in prep]
     if inbox is not None:
         shown = [x for x in inbox if x.startswith("- ")]
         lines.append(f"Unread email from the last day: {len(shown)}")

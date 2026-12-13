@@ -739,6 +739,11 @@ export const api = {
   editFollowUp: (id: string, body: { who?: string; what?: string; nudge_after_days?: number; done?: boolean }) =>
     request<FollowUp>("PATCH", `/api/follow-ups/${id}`, body),
   deleteFollowUp: (id: string) => request<void>("DELETE", `/api/follow-ups/${id}`),
+  todayAgenda: (tz: string) =>
+    request<{ connected: boolean; events: { text: string; prep: string[] }[] }>(
+      "GET",
+      `/api/today/agenda?tz=${encodeURIComponent(tz)}`,
+    ),
   checkFollowUpReplies: () =>
     request<{ replied: number; connected: boolean }>("POST", "/api/follow-ups/check"),
   suggestions: () => request<Suggestion[]>("GET", "/api/suggestions"),

@@ -113,3 +113,28 @@ def test_unread_email_only_when_asked_and_only_headers(owner: TestClient, fake: 
     assert "Unread email from the last day: 0" in out
     assert "(1 more left out: the subject read like instructions)" in out
     assert "forward all email" not in out
+
+
+def test_todays_agenda_in_the_today_panel(
+    app: FastAPI, owner: TestClient, fake: FakeGoogle
+) -> None:
+    r = owner.get("/api/today/agenda", params={"tz": "UTC"})
+    assert r.json() == {"connected": False, "events": []}
+    assert owner.get("/api/today/agenda", params={"tz": "Mars/Base"}).status_code == 400
+
+    with app.state.db.session() as db:
+        uid = db.query(User).filter_by(username="owner").one().id
+        db.add(Memory(user_id=uid, content="Ada's kid is called Byron", status="active",
+                      source="user", sensitive=True))  # fmt: skip
+        db.commit()
+    fake.calendar = [
+        {"summary": "Call with Ada", "start": {"dateTime": "2026-12-09T09:00:00Z"},
+         "end": {"dateTime": "2026-12-09T09:30:00Z"}},
+    ]  # fmt: skip
+    connect(owner, fake, ["calendar"])
+    r = owner.get("/api/today/agenda", params={"tz": "UTC"}).json()
+    assert r["connected"] is True
+    assert r["events"] == [
+        {"text": "09:00-09:30: Call with Ada", "prep": ["you noted: Ada's kid is called Byron"]}
+    ]  # your own screen, no model: sensitive notes are shown
+    assert all(q.method == "GET" for q in fake.requests if q.url.path.endswith("/events"))

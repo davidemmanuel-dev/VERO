@@ -6,7 +6,7 @@ import time
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import AfterValidator, BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -373,3 +373,50 @@ async def check_follow_up_replies(request: Request, user: User = Depends(current
         transport=state.chat.tool_context_overrides.get("google_transport"),
     )
     return CheckOut(replied=n or 0, connected=n is not None)
+
+
+# -- today's agenda -----------------------------------------------------------------------
+class AgendaEvent(BaseModel):
+    text: str
+    prep: list[str]
+
+
+class AgendaOut(BaseModel):
+    connected: bool
+    events: list[AgendaEvent]
+
+
+@router.get("/today/agenda", response_model=AgendaOut)
+async def today_agenda(
+    request: Request,
+    user: User = Depends(current_user),
+    tz: str = Query(default="UTC", max_length=64),
+) -> AgendaOut:
+    """Today's calendar (read-only) with meeting prep from your own notes. It's your own
+    screen and no model is involved, so sensitive memories are included."""
+    from vero.services import reviews
+    from vero.services.schedule import ScheduleError, zone
+
+    try:
+        zone(tz)
+    except ScheduleError as exc:
+        raise HTTPException(400, str(exc)) from None
+    state = request.app.state
+    events = await reviews.calendar_today(
+        state.db,
+        state.settings,
+        user.id,
+        tz,
+        transport=state.chat.tool_context_overrides.get("google_transport"),
+    )
+    if events is None:
+        return AgendaOut(connected=False, events=[])
+    with state.db.session() as db:
+        notes = reviews.prep_for(db, user.id, events, datetime.now(UTC), True)
+    return AgendaOut(
+        connected=True,
+        events=[
+            AgendaEvent(text=e.line.removeprefix("- "), prep=p)
+            for e, p in zip(events, notes, strict=True)
+        ],
+    )
