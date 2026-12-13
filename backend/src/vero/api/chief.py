@@ -18,6 +18,7 @@ from vero.services import followups as fu_svc
 from vero.services import goals as goal_svc
 from vero.services import suggestions as sug_svc
 from vero.services.audit import audit
+from vero.services.tasks import disarm
 
 router = APIRouter(prefix="/api", tags=["chief"])
 
@@ -249,6 +250,8 @@ def edit_follow_up(
         f.email, f.replied_at = body.email, None  # a new address: look again
     if body.done is not None and body.done != f.done:
         f.done, f.done_at = body.done, (datetime.now(UTC) if body.done else None)
+        if f.done and f.replied_at is None:
+            disarm(db, user.id, "reply", f.id)
     audit(db, user.id, "follow_up.updated", follow_up=f.id, done=f.done)
     db.commit()
     return _fu(f)
@@ -260,6 +263,7 @@ def delete_follow_up(
 ) -> None:
     f = _owned_fu(db, user, fid)
     audit(db, user.id, "follow_up.deleted", follow_up=f.id)
+    disarm(db, user.id, "reply", f.id)
     db.delete(f)
     db.commit()
 

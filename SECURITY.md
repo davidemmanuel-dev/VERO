@@ -168,6 +168,16 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     opened, so nothing they wrote reaches a model. A reply becomes a suggestion to mark the
     follow-up done; Vero never closes it, or answers, on its own. Without Gmail connected,
     nothing is asked. *Tests:* `tests/test_follow_up_replies.py` (2).
+  - **"When X, then" tasks** wait for an event instead of a time: a reply from someone
+    you're waiting on, or a watcher seeing what it watches for. The follow-up or watcher must
+    be the user's own (checked on create; another user's is "not found"), and a reply task
+    needs a valid address. The event only makes the task due: the run is an ordinary
+    unattended run (reading tools only; anything that acts becomes an approval), and nothing
+    from the email or the page goes into its prompt, only the user's own label ("When Ada
+    replies"). A task runs once unless the user ticks "every time" (watchers only), and stops
+    waiting when its follow-up is closed or deleted, or its watcher deleted. While a reply
+    task waits, the scheduler runs the same metadata-only reply check every 30 minutes, for
+    those users only. *Tests:* `tests/test_event_tasks.py` (6), `e2e/today.spec.ts`.
   - The **news briefing** is an ordinary scheduled task with only `web_search` and
     `web_fetch` (reads): a scheduled run still can't send or change anything without
     approval, and the injection rules apply to what it reads. A cloud model writes it, which

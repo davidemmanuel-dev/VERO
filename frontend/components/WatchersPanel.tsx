@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, notifyApi, type WatchEvent, type WatchKind, type Watcher } from "@/lib/api";
 import { ChannelPicker } from "./Notifications";
 import { errText } from "./KnowledgePanel";
+import { WhenTaskForm } from "./WhenTaskForm";
 
 type Props = { onClose: () => void; onChanged?: () => void };
 
@@ -46,6 +47,7 @@ function when(iso: string | null): string {
 const every = (m: number) => INTERVALS.find((i) => i.m === m)?.label ?? `every ${m} minutes`;
 
 function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: () => Promise<unknown>) => Promise<boolean> }) {
+  const [arming, setArming] = useState(false);
   const what =
     w.kind === "price"
       ? `Price below ${w.threshold?.toLocaleString()}${w.near ? ` near “${w.near}”` : ""}${w.last_value ? ` · now ${Number(w.last_value).toLocaleString()}` : ""}`
@@ -74,6 +76,11 @@ function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: ()
         <button type="button" disabled={busy} onClick={() => void act(() => api.checkWatcher(w.id))} className={chip}>
           Check now
         </button>
+        {!arming && (
+          <button type="button" disabled={busy} onClick={() => setArming(true)} className={chip}>
+            When it changes…
+          </button>
+        )}
         <button
           type="button"
           disabled={busy}
@@ -115,6 +122,16 @@ function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: ()
           Delete
         </button>
       </div>
+      {arming && (
+        <WhenTaskForm
+          type="watcher"
+          id={w.id}
+          label={`When ${w.name} changes`}
+          busy={busy}
+          act={act}
+          onDone={() => setArming(false)}
+        />
+      )}
     </li>
   );
 }

@@ -29,11 +29,13 @@ from vero.config import Settings
 from vero.db import Database
 from vero.models import (
     Conversation,
+    FollowUp,
     PendingAction,
     PermissionRule,
     ScheduledTask,
     TaskRun,
     User,
+    Watcher,
     utcnow,
 )
 from vero.security.redact import redact
@@ -63,6 +65,9 @@ RETRY_BASE = timedelta(minutes=2)
 POLL_SECONDS = 20.0
 RUN_TIMEOUT = 600.0
 OUTPUT_CHARS = 20000
+# How often Vero looks for replies, only for people with a "when they reply" task armed.
+REPLY_CHECK = timedelta(minutes=30)
+EVENTS = ("reply", "watcher")
 
 
 class TaskError(ValueError):
@@ -89,6 +94,9 @@ class TaskInput:
     tools: list[str] | None = None
     model: str | None = None
     private: bool = False
+    # Instead of a schedule: run when this happens, {"type": "reply" | "watcher", "id": …,
+    # "repeat": bool}.
+    when: dict[str, Any] | None = None
 
 
 NO_LOCAL_MODEL = "Private needs a local model, and none is set up on this server."
@@ -114,8 +122,36 @@ def account_tools_of(db: Session, user_id: str) -> dict[str, Any]:
     return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
 
 
+def _event(db: Session, user_id: str, when: dict[str, Any], *, new: bool) -> Schedule:
+    """Checks what a "when …" task waits for (yours, and still able to happen)."""
+    from vero.services.followups import valid_email
+
+    typ, ref = when.get("type"), str(when.get("id") or "")
+    if typ == "reply":
+        f = db.get(FollowUp, ref)
+        if f is None or f.user_id != user_id:
+            raise TaskError("That follow-up wasn't found.")
+        if new and not (f.email and valid_email(f.email)):
+            raise TaskError("Add their email address first, so Vero can notice a reply.")
+        if new and (f.done or f.replied_at is not None):
+            raise TaskError(f"{f.who} has already replied, or the follow-up is closed.")
+        return Schedule("event", text=f"When {f.who} replies"[:200])
+    if typ == "watcher":
+        w = db.get(Watcher, ref)
+        if w is None or w.user_id != user_id:
+            raise TaskError("That watcher wasn't found.")
+        return Schedule("event", text=f"When {w.name} changes"[:200])
+    raise TaskError("A task can wait for a reply or a watched page.")
+
+
 def _check(
-    db: Session, settings: Settings, user: User, data: TaskInput, local_model: str | None
+    db: Session,
+    settings: Settings,
+    user: User,
+    data: TaskInput,
+    local_model: str | None,
+    *,
+    new: bool = True,
 ) -> Schedule:
     if data.private and local_model is None:
         raise TaskError(NO_LOCAL_MODEL)
@@ -126,10 +162,13 @@ def _check(
         raise TaskError(f"Keep the task under {MAX_PROMPT} characters.")
     if redact(prompt) != prompt:
         raise TaskError("A task can't contain passwords or keys.")
-    try:
-        sched = parse_schedule(data.schedule, data.timezone)
-    except ScheduleError as exc:
-        raise TaskError(str(exc)) from None
+    if data.when is not None:
+        sched = _event(db, user.id, data.when, new=new)
+    else:
+        try:
+            sched = parse_schedule(data.schedule, data.timezone)
+        except ScheduleError as exc:
+            raise TaskError(str(exc)) from None
     if data.private:  # a local model has no tools, and a private task has no cloud model
         data.tools, data.model = [], None
     offered = tools_for_chat(settings, None, account_tools_of(db, user.id))
@@ -153,6 +192,11 @@ def create_task(
         raise TaskError(f"You can have up to {MAX_TASKS} scheduled tasks.")
     sched = _check(db, settings, user, data, local_model)
     now = datetime.now(UTC)
+    trigger = None
+    if data.when is not None:  # waits, with no time, until what it's for happens
+        data.schedule = sched.text
+        repeat = bool(data.when.get("repeat")) and data.when.get("type") == "watcher"
+        trigger = {"type": data.when["type"], "id": str(data.when["id"]), "repeat": repeat}
     t = ScheduledTask(
         user_id=user.id,
         name=(data.name or "").strip()[:120] or _name(data.prompt.strip()),
@@ -166,6 +210,7 @@ def create_task(
         model=data.model,
         private=data.private,
         enabled=True,
+        trigger=trigger,
         next_run_at=sched.next_after(now, zone(data.timezone)),
     )
     db.add(t)
@@ -176,6 +221,7 @@ def create_task(
         "task.created",
         task=t.id,
         schedule=t.schedule_text,
+        event=(trigger or {}).get("type"),
         tools=len(t.tools),
         private=t.private,
     )
@@ -194,6 +240,9 @@ def update_task(
     if t.review and any(k in changes for k in ("prompt", "tools", "model", "private")):
         raise TaskError("Change a review in its review settings.")
     private = changes["private"] if changes.get("private") is not None else t.private
+    event = t.kind == "event"
+    if event and changes.get("schedule") and changes["schedule"] != t.schedule_text:
+        raise TaskError("This task runs when something happens. Make a new one for a schedule.")
     data = TaskInput(
         schedule=changes.get("schedule") or t.schedule_text,
         prompt=changes.get("prompt") or t.prompt,
@@ -202,19 +251,23 @@ def update_task(
         tools=changes["tools"] if changes.get("tools") is not None else list(t.tools or []),
         model=changes.get("model", t.model),
         private=bool(private),
+        when=dict(t.trigger or {}) if event else None,
     )
     # Turning Private off needs no local model; keeping or turning it on does.
-    sched = _check(db, settings, user, data, local_model)
+    sched = _check(db, settings, user, data, local_model, new=False)
     t.name, t.prompt, t.timezone = data.name or t.name, data.prompt.strip(), data.timezone
     t.kind, t.cron, t.run_at = sched.kind, sched.cron, sched.run_at
-    t.schedule_text = data.schedule.strip()[:200]
+    t.schedule_text = (sched.text if event else data.schedule.strip())[:200]
     t.tools, t.model = list(data.tools or []), data.model
     t.private = data.private
     if "enabled" in changes and changes["enabled"] is not None:
         t.enabled = bool(changes["enabled"])
     t.retries = 0
-    t.next_run_at = sched.next_after(datetime.now(UTC), zone(t.timezone)) if t.enabled else None
-    if t.enabled and t.next_run_at is None:
+    if event:  # keeps waiting (or a run that's due stays due)
+        t.next_run_at = t.next_run_at if t.enabled else None
+    else:
+        t.next_run_at = sched.next_after(datetime.now(UTC), zone(t.timezone)) if t.enabled else None
+    if t.enabled and t.next_run_at is None and not event:
         raise TaskError("That time has already passed.")
     audit(db, user.id, "task.updated", task=t.id, enabled=t.enabled, private=t.private)
     return t
@@ -253,18 +306,62 @@ def list_actions(db: Session, user_id: str, status: str | None = "pending") -> l
     return list(db.scalars(q.order_by(PendingAction.created_at.desc()).limit(100)))
 
 
-def _after_run(t: ScheduledTask, ok: bool, now: datetime) -> None:
+def _after_run(t: ScheduledTask, ok: bool, now: datetime, trigger: str = "schedule") -> None:
     """When the task runs next: retry soon after a failure, else at its next time."""
     if not ok and t.retries < MAX_RETRIES:
         t.retries += 1
         t.next_run_at = now + RETRY_BASE * (2 ** (t.retries - 1))
         return
     t.retries = 0
+    if t.kind == "event":
+        # Waits for the next time it happens (already set if it happened during the run);
+        # a once-only one is done after the run it was waiting for.
+        if trigger != "manual" and not (t.trigger or {}).get("repeat"):
+            t.enabled, t.next_run_at = False, None
+        return
     # A one-time task is finished once its run ends (done, or out of retries).
     nxt = None if t.kind == "once" else schedule_of(t).next_after(now, zone(t.timezone))
     t.next_run_at = nxt
     if nxt is None:  # a one-time task that has run (or given up)
         t.enabled = False
+
+
+# -- events ------------------------------------------------------------------------------------
+def _waiting(db: Session, user_id: str | None, typ: str, ref: str | None) -> list[ScheduledTask]:
+    q = select(ScheduledTask).where(ScheduledTask.kind == "event", ScheduledTask.enabled.is_(True))
+    if user_id is not None:
+        q = q.where(ScheduledTask.user_id == user_id)
+    return [
+        t
+        for t in db.scalars(q)
+        if (t.trigger or {}).get("type") == typ
+        and (ref is None or (t.trigger or {}).get("id") == ref)
+    ]
+
+
+def fire_event(db: Session, user_id: str, typ: str, ref: str) -> int:
+    """Something a task waits for happened: it runs on the scheduler's next pass (as any
+    run: reading only, and anything that acts waits for approval). Nothing from the event
+    goes into the task's prompt. Returns how many tasks are now due."""
+    n = 0
+    for t in _waiting(db, user_id, typ, ref):
+        if t.next_run_at is None:
+            t.next_run_at = datetime.now(UTC)
+            audit(db, user_id, "task.fired", task=t.id, event=typ)
+            n += 1
+    return n
+
+
+def disarm(db: Session, user_id: str, typ: str, ref: str) -> None:
+    """What a task waits for is gone (deleted, or a follow-up closed): it stops waiting."""
+    for t in _waiting(db, user_id, typ, ref):
+        t.enabled, t.next_run_at = False, None
+        audit(db, user_id, "task.disarmed", task=t.id, event=typ)
+
+
+def reply_waiters(db: Session) -> set[str]:
+    """Users with a "when they reply" task waiting: only they get the regular check."""
+    return {t.user_id for t in _waiting(db, None, "reply", None)}
 
 
 # -- running -------------------------------------------------------------------------------
@@ -276,6 +373,7 @@ class TaskRunner:
         self._running: set[str] = set()
         self.notifier: NotifyService | None = None  # set by the app (notify/service.py)
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._replies_checked: datetime | None = None
 
     def due(self, now: datetime | None = None) -> list[tuple[str, datetime]]:
         now = now or datetime.now(UTC)
@@ -308,15 +406,45 @@ class TaskRunner:
                 continue
             with self.db.session() as db:
                 t = db.get(ScheduledTask, tid)
-                trigger = "retry" if t is not None and t.retries else "schedule"
+                trigger = (
+                    "retry"
+                    if t is not None and t.retries
+                    else "event"
+                    if t is not None and t.kind == "event"
+                    else "schedule"
+                )
             started.append(tid)
             job = asyncio.create_task(self.run(tid, trigger))
             self._tasks.add(job)
             job.add_done_callback(self._tasks.discard)
         return started
 
+    async def check_replies(self, now: datetime | None = None) -> list[str]:
+        """Every REPLY_CHECK: looks for replies (metadata only, never opened), for users
+        with a "when they reply" task waiting. Returns the users checked."""
+        from vero.services.followups import check_replies
+
+        now = now or datetime.now(UTC)
+        if self._replies_checked is not None and now - self._replies_checked < REPLY_CHECK:
+            return []
+        self._replies_checked = now
+        with self.db.session() as db:
+            users = sorted(reply_waiters(db))
+        for uid in users:
+            await check_replies(
+                self.db,
+                self.settings,
+                uid,
+                transport=self.chat.tool_context_overrides.get("google_transport"),
+            )
+        return users
+
     async def loop(self) -> None:
         while True:
+            try:
+                await self.check_replies()
+            except Exception:
+                log.exception("reply check failed")
             try:
                 await self.tick()
             except Exception:
@@ -419,6 +547,8 @@ class TaskRunner:
                     f"({t.timezone}). The user isn't watching: reading tools work, and anything "
                     f"that would act is saved for their approval instead.\n\n{t.prompt}"
                 )
+                if t.kind == "event" and trigger != "manual":  # the user's own words only
+                    prompt = f"It runs now because of: {t.schedule_text}.\n\n" + prompt
                 only = [] if t.private else (list(t.tools or []) or None)
         parts: list[str] = []
         error: str | None = None
@@ -466,7 +596,7 @@ class TaskRunner:
             if t is not None:
                 t.last_run_at = now
                 if trigger != "manual" or not ok:
-                    _after_run(t, ok, now)
+                    _after_run(t, ok, now, trigger)
                 elif t.next_run_at is None and t.enabled:
                     t.next_run_at = schedule_of(t).next_after(now, zone(t.timezone))
             audit(

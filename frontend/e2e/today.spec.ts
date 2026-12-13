@@ -93,8 +93,29 @@ test("today: waiting on someone, and the news briefing needs web search", async 
   // With an address, replies can be checked; without Gmail connected, it says so.
   await waiting.getByRole("button", { name: "Check for replies" }).click();
   await expect(waiting.getByRole("status")).toHaveText("Connect Gmail in Settings to notice replies.");
+
+  // "When they reply…": a task that waits for her reply instead of a time.
+  await item.getByRole("button", { name: "When they reply…" }).click();
+  const arm = item.getByRole("form", { name: `When Ada ${stamp} replies, then` });
+  await arm.getByLabel(`When Ada ${stamp} replies, Vero should…`).fill("draft a thank-you note");
+  await arm.getByRole("button", { name: "Save task" }).click();
+  await expect(arm).toHaveCount(0);
+  type T = { id: string; schedule_label: string; kind: string; enabled: boolean; next_run_at: string | null };
+  const tasks = () =>
+    page.evaluate(async () => (await (await fetch("/api/tasks", { credentials: "same-origin" })).json()) as T[]);
+  const mine = (await tasks()).find((t) => t.schedule_label === `When Ada ${stamp} replies`);
+  expect(mine?.kind).toBe("event");
+  expect(mine?.enabled).toBe(true);
+  expect(mine?.next_run_at).toBeNull(); // waits: no time to run at
+
+  // Closing the follow-up stops the wait.
   await item.getByRole("button", { name: "Got it" }).click();
   await expect(item).toHaveCount(0);
+  expect((await tasks()).find((t) => t.id === mine?.id)?.enabled).toBe(false);
+  await page.evaluate(async (id) => {
+    const token = decodeURIComponent(document.cookie.match(/(?:^|;\s*)vero_csrf=([^;]+)/)?.[1] ?? "");
+    await fetch(`/api/tasks/${id}`, { method: "DELETE", credentials: "same-origin", headers: { "x-csrf-token": token } });
+  }, mine?.id);
 
   // The test server has no search provider: the briefing says so and can't be started.
   const briefing = panel.getByRole("region", { name: "News briefing" });

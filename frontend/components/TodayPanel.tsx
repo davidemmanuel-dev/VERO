@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { IconShield } from "./Icons";
 import { errText } from "./KnowledgePanel";
+import { WhenTaskForm } from "./WhenTaskForm";
 
 type Props = { onClose: () => void; onChanged?: () => void; onOpenTasks?: () => void };
 
@@ -272,6 +273,7 @@ function FollowUps({
   const [days, setDays] = useState(3);
   const [email, setEmail] = useState("");
   const [checked, setChecked] = useState<string | null>(null);
+  const [arming, setArming] = useState<string | null>(null);
   async function add(e: FormEvent) {
     e.preventDefault();
     if (!who.trim() || !what.trim()) return;
@@ -365,12 +367,27 @@ function FollowUps({
                   <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">Replied</span>
                 )}
               </span>
+              {f.email && !f.replied_at && arming !== f.id && (
+                <button type="button" disabled={busy} onClick={() => setArming(f.id)} className={chip}>
+                  When they reply…
+                </button>
+              )}
               <button type="button" disabled={busy} onClick={() => void act(() => api.editFollowUp(f.id, { done: true }))} className={chip}>
                 Got it
               </button>
               <button type="button" disabled={busy} onClick={() => void act(() => api.deleteFollowUp(f.id))} className={dangerChip}>
                 Delete
               </button>
+              {arming === f.id && (
+                <WhenTaskForm
+                  type="reply"
+                  id={f.id}
+                  label={`When ${f.who} replies`}
+                  busy={busy}
+                  act={act}
+                  onDone={() => setArming(null)}
+                />
+              )}
             </li>
           ))}
         </ul>

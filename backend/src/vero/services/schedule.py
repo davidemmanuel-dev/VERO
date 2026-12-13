@@ -148,12 +148,14 @@ class Cron:
 # -- schedules -------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Schedule:
-    kind: str  # "once" | "cron"
+    kind: str  # "once" | "cron" | "event"
     cron: str | None = None
     run_at: datetime | None = None  # aware UTC, for "once"
     text: str = ""
 
     def next_after(self, after: datetime, tz: ZoneInfo) -> datetime | None:
+        if self.kind == "event":  # no time: it runs when what it waits for happens
+            return None
         if self.kind == "once":
             return self.run_at if self.run_at and self.run_at > after else None
         assert self.cron
@@ -292,6 +294,8 @@ def split_request(text: str) -> tuple[str, str]:
 
 
 def describe(sched: Schedule, tz_name: str) -> str:
+    if sched.kind == "event":
+        return sched.text
     if sched.kind == "once" and sched.run_at:
         local = sched.run_at.astimezone(zone(tz_name))
         return f"Once, {local:%a %d %b %Y at %H:%M} ({tz_name})"

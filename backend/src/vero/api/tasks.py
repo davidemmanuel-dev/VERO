@@ -25,6 +25,15 @@ router = APIRouter(prefix="/api", tags=["tasks"])
 Utc = Annotated[datetime, AfterValidator(lambda d: d if d.tzinfo else d.replace(tzinfo=UTC))]
 
 
+class WhenIn(BaseModel):
+    """Run when this happens, instead of on a schedule."""
+
+    type: Literal["reply", "watcher"]
+    id: ObjId
+    # Watchers only: run every time it changes (default: the first time, then stop).
+    repeat: bool = False
+
+
 class TaskIn(BaseModel):
     # Either one sentence ("every weekday at 7am, brief me on …") or schedule + prompt.
     request: str | None = Field(default=None, max_length=svc.MAX_PROMPT + 200)
@@ -36,6 +45,7 @@ class TaskIn(BaseModel):
     model: str | None = Field(default=None, max_length=200)
     # Only the local model answers: no tools, never the cloud.
     private: bool = False
+    when: WhenIn | None = None
 
 
 class TaskPatch(BaseModel):
@@ -83,6 +93,8 @@ class TaskOut(BaseModel):
     conversation_id: str | None
     last_run: RunOut | None = None
     notify_channels: list[str] | None = None
+    # A "when …" task: {"type": "reply" | "watcher", "id": …, "repeat": bool}.
+    trigger: dict[str, Any] | None = None
 
 
 class ActionOut(BaseModel):
@@ -133,6 +145,7 @@ def _task(db: Session, t: ScheduledTask) -> TaskOut:
         conversation_id=t.conversation_id,
         last_run=_run(runs[0]) if runs else None,
         notify_channels=t.notify_channels,
+        trigger=t.trigger,
     )
 
 
@@ -164,7 +177,16 @@ def create(
     db: Session = Depends(get_db),
 ) -> TaskOut:
     try:
-        if body.request:
+        if body.when is not None:
+            if body.request or body.schedule:
+                raise svc.TaskError("Give a schedule or an event, not both.")
+            if not body.prompt:
+                raise svc.TaskError("Say what Vero should do.")
+            data = svc.TaskInput(
+                schedule="", prompt=body.prompt, timezone=body.timezone,
+                when=body.when.model_dump(),
+            )  # fmt: skip
+        elif body.request:
             data = svc.from_request(body.request, body.timezone)
         elif body.schedule and body.prompt:
             data = svc.TaskInput(schedule=body.schedule, prompt=body.prompt, timezone=body.timezone)
