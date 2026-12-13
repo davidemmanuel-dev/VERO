@@ -1,11 +1,20 @@
 "use client";
 
-// Today: the chief-of-staff view. The morning check-in, the suggestions inbox and goals.
+// Today: the chief-of-staff view. The suggestions inbox, the morning check-in, a daily news
+// briefing, what you're waiting on from other people, and goals.
 // Vero proposes, you decide: accepting a suggestion only adds a to-do or moves a reminder,
 // and nothing is ever sent from here.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type Goal, type Reviews, type Suggestion, type SuggestionKind } from "@/lib/api";
+import {
+  api,
+  type FollowUp,
+  type Goal,
+  type Reviews,
+  type ScheduledTask,
+  type Suggestion,
+  type SuggestionKind,
+} from "@/lib/api";
 import { IconShield } from "./Icons";
 import { errText } from "./KnowledgePanel";
 
@@ -89,6 +98,191 @@ function MorningSetting({
           className={small}
         />
       </div>
+    </section>
+  );
+}
+
+export const BRIEFING_NAME = "News briefing";
+
+/** The briefing's prompt. The topics sit between the colon and the first full stop. */
+export function briefingPrompt(topics: string): string {
+  return (
+    `Brief me on the news from the last 24 hours about: ${topics}. Search the web for each topic. ` +
+    "For each, give up to 3 short bullet points, one sentence each, with the source link. Prefer " +
+    "reputable sources and say when they disagree. Skip anything older than 2 days, and say " +
+    '"nothing new" for a topic with nothing. End with one line: the single thing most worth my ' +
+    "attention today."
+  );
+}
+const topicsOf = (prompt: string) => /about: (.*?)\. Search the web/.exec(prompt)?.[1] ?? "";
+
+function NewsBriefing({
+  task,
+  canSearch,
+  busy,
+  act,
+  onOpenTasks,
+}: {
+  task: ScheduledTask | null;
+  /** The server has a web search provider set up. */
+  canSearch: boolean;
+  busy: boolean;
+  act: (fn: () => Promise<unknown>) => Promise<boolean>;
+  onOpenTasks?: () => void;
+}) {
+  const [topics, setTopics] = useState(task ? topicsOf(task.prompt) : "");
+  const [time, setTime] = useState(() => /(\d\d:\d\d)/.exec(task?.schedule ?? "")?.[1] ?? "07:00");
+  const clean = topics
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 8)
+    .join(", ");
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (!clean) return;
+    const body = { schedule: `every day at ${time}`, prompt: briefingPrompt(clean), timezone: localZone() };
+    await act(() =>
+      task
+        ? api.editTask(task.id, body)
+        : api.createTask({ ...body, name: BRIEFING_NAME, tools: ["web_search", "web_fetch"] }),
+    );
+  }
+  return (
+    <section aria-label="News briefing" className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
+      <h3 className="text-sm font-medium text-zinc-200">News briefing</h3>
+      <p className="text-xs text-zinc-500">
+        Instead of checking the news yourself: each day Vero searches the web for your topics and sends a short brief
+        with links. It can only read the web; a cloud model writes it, so don&apos;t put anything private in the topics.
+      </p>
+      {!canSearch && !task && (
+        <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          Web search isn&apos;t set up on this server yet. The owner sets <code>VERO_SEARCH_PROVIDER</code> (searxng,
+          brave or tavily) and its key; see the README.
+        </p>
+      )}
+      <form onSubmit={save} className="space-y-2">
+        <label className="block text-xs text-zinc-400">
+          Topics, separated by commas
+          <input
+            value={topics}
+            onChange={(e) => setTopics(e.target.value)}
+            maxLength={400}
+            placeholder="e.g. Nigerian economy, AI tools, Arsenal"
+            className={field}
+          />
+        </label>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
+          <label className="flex items-center gap-2 text-xs text-zinc-400">
+            Every day at
+            <input
+              type="time"
+              aria-label="News briefing time"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+              className={small}
+            />
+          </label>
+          <button type="submit" disabled={busy || !clean || (!canSearch && !task)} className={`${chip} ml-auto`}>
+            {task ? "Save briefing" : "Start briefing"}
+          </button>
+          {task && onOpenTasks && (
+            <button type="button" onClick={onOpenTasks} className={chip}>
+              Results, pause or delete
+            </button>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function daysSince(iso: string): number {
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+  return Math.max(0, Math.floor((Date.now() - d.getTime()) / 86_400_000));
+}
+
+function FollowUps({
+  items,
+  busy,
+  act,
+}: {
+  items: FollowUp[] | null;
+  busy: boolean;
+  act: (fn: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const [who, setWho] = useState("");
+  const [what, setWhat] = useState("");
+  const [days, setDays] = useState(3);
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    if (!who.trim() || !what.trim()) return;
+    if (await act(() => api.createFollowUp({ who: who.trim(), what: what.trim(), nudge_after_days: days }))) {
+      setWho("");
+      setWhat("");
+    }
+  }
+  const open = (items ?? []).filter((f) => !f.done);
+  return (
+    <section aria-label="Waiting on" className="space-y-2">
+      <h3 className="text-sm font-semibold text-zinc-200">Waiting on</h3>
+      <p className="text-xs text-zinc-500">
+        Replies and things you&apos;re owed. If nothing comes, Vero suggests a follow-up; it never contacts anyone.
+      </p>
+      <form onSubmit={add} className="flex flex-wrap items-end gap-2">
+        <label className="min-w-28 flex-1 text-xs text-zinc-400">
+          Who
+          <input value={who} onChange={(e) => setWho(e.target.value)} maxLength={120} placeholder="Ada" className={field} />
+        </label>
+        <label className="min-w-40 flex-[2] text-xs text-zinc-400">
+          For what
+          <input
+            value={what}
+            onChange={(e) => setWhat(e.target.value)}
+            maxLength={300}
+            placeholder="the signed contract"
+            className={field}
+          />
+        </label>
+        <label className="text-xs text-zinc-400">
+          Nudge after
+          <select
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value))}
+            aria-label="Nudge after"
+            className={`${small} block py-2`}
+          >
+            {[1, 2, 3, 5, 7, 14].map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? "1 day" : `${n} days`}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" disabled={busy || !who.trim() || !what.trim()} className={`${chip} mb-1`}>
+          Add
+        </button>
+      </form>
+      {items !== null && open.length === 0 ? (
+        <p className="text-sm text-zinc-500">Not waiting on anyone.</p>
+      ) : (
+        <ul className="space-y-1">
+          {open.map((f) => (
+            <li key={f.id} aria-label={`${f.who}: ${f.what}`} className="flex flex-wrap items-center gap-2 rounded-xl bg-white/[0.03] px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 text-zinc-200">
+                <span className="font-medium text-white">{f.who}</span>: {f.what}
+                <span className="text-xs text-zinc-500"> · {daysSince(f.created_at)} days</span>
+              </span>
+              <button type="button" disabled={busy} onClick={() => void act(() => api.editFollowUp(f.id, { done: true }))} className={chip}>
+                Got it
+              </button>
+              <button type="button" disabled={busy} onClick={() => void act(() => api.deleteFollowUp(f.id))} className={dangerChip}>
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -239,6 +433,9 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [kinds, setKinds] = useState<SuggestionKind[]>([]);
   const [reviews, setReviews] = useState<Reviews | null>(null);
+  const [followUps, setFollowUps] = useState<FollowUp[] | null>(null);
+  const [briefing, setBriefing] = useState<ScheduledTask | null | undefined>(undefined);
+  const [canSearch, setCanSearch] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -249,11 +446,24 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
 
   const load = useCallback(async () => {
     try {
-      const [s, g, k, r] = await Promise.all([api.suggestions(), api.goals(), api.suggestionKinds(), api.reviews()]);
+      const [s, g, k, r, f, t] = await Promise.all([
+        api.suggestions(),
+        api.goals(),
+        api.suggestionKinds(),
+        api.reviews(),
+        api.followUps(),
+        api.tasks(),
+      ]);
+      api
+        .toolSettings()
+        .then((ts) => setCanSearch(ts.tools.some((x) => x.name === "web_search")))
+        .catch(() => setCanSearch(false));
       setSuggestions(s);
       setGoals(g);
       setKinds(k);
       setReviews(r);
+      setFollowUps(f);
+      setBriefing(t.find((x) => x.name === BRIEFING_NAME && !x.review) ?? null);
     } catch (e) {
       setError(errText(e));
     }
@@ -404,7 +614,27 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
           )}
         </section>
 
-        {reviews !== null && <MorningSetting key={reviews.morning?.task_id ?? "new"} reviews={reviews} busy={busy} act={act} />}
+        {reviews !== null && <MorningSetting key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
+
+        {briefing !== undefined && (
+          <NewsBriefing
+            key={briefing ? `briefing:${briefing.id}:${briefing.prompt}:${briefing.schedule}` : "briefing:new"}
+            task={briefing}
+            canSearch={canSearch}
+            busy={busy}
+            act={act}
+            onOpenTasks={
+              onOpenTasks
+                ? () => {
+                    onClose();
+                    onOpenTasks();
+                  }
+                : undefined
+            }
+          />
+        )}
+
+        <FollowUps items={followUps} busy={busy} act={act} />
 
         <section id="today-goals" aria-label="Goals" className="space-y-2">
           <h3 className="text-sm font-semibold text-zinc-200">Goals</h3>

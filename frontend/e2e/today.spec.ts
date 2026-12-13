@@ -69,3 +69,25 @@ test("today: goals, suggestions you decide on, and the morning check-in", async 
   await goal.getByRole("button", { name: "Delete" }).click();
   await expect(goal).toHaveCount(0);
 });
+
+test("today: waiting on someone, and the news briefing needs web search", async ({ page }) => {
+  await signIn(page, "owner");
+  const stamp = Date.now().toString(36);
+  const panel = await openToday(page);
+
+  const waiting = panel.getByRole("region", { name: "Waiting on" });
+  await waiting.getByLabel("Who").fill(`Ada ${stamp}`);
+  await waiting.getByLabel("For what").fill("the signed contract");
+  await waiting.getByLabel("Nudge after").selectOption("5");
+  await waiting.getByRole("button", { name: "Add" }).click();
+  const item = waiting.getByRole("listitem", { name: `Ada ${stamp}: the signed contract` });
+  await expect(item).toContainText("0 days");
+  await item.getByRole("button", { name: "Got it" }).click();
+  await expect(item).toHaveCount(0);
+
+  // The test server has no search provider: the briefing says so and can't be started.
+  const briefing = panel.getByRole("region", { name: "News briefing" });
+  await expect(briefing).toContainText("Web search isn't set up on this server yet");
+  await briefing.getByLabel("Topics, separated by commas").fill("AI tools, Nigerian economy");
+  await expect(briefing.getByRole("button", { name: "Start briefing" })).toBeDisabled();
+});

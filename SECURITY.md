@@ -142,7 +142,22 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   - The **morning check-in** is a review: facts read from the database, the model writes
     them up with **no tools**, the facts are fenced as data, and its prompt can't be edited
     as a task. Private (local model) by default when one is set up.
-  - *Tests:* `tests/test_chief.py` (11), `e2e/today.spec.ts`.
+  - The morning check-in reads **today's Google Calendar** when it is connected: one
+    read-only events request before the run, by the server, not a tool the model calls.
+    Event titles are fenced as data like every other fact; without a connection (or on
+    any error) the check-in just leaves the calendar out.
+  - **Follow-ups** ("waiting on") are per user and exported; the nudge is only a suggested
+    to-do. Vero never messages the other person.
+  - The **news briefing** is an ordinary scheduled task with only `web_search` and
+    `web_fetch` (reads): a scheduled run still can't send or change anything without
+    approval, and the injection rules apply to what it reads. A cloud model writes it, which
+    the panel says.
+  - **Trust levels** are a view over the owner-only tool policy: one setting per area sets
+    each of its tools. "Go ahead" can't allow a protected tool (the server refuses it);
+    those stay "always asks", and only "Never" changes them (to blocked).
+  - *Tests:* `tests/test_chief.py` (12), `tests/test_morning_calendar.py` (2: today's
+    events listed, only GET requests; no calendar, no request), `e2e/today.spec.ts`,
+    `e2e/trust.spec.ts`.
 
 ### T3. Data leakage between users
 - ✅ **Temporary chats** don't read or suggest memories, get no generated title, are left out of

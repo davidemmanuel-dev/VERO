@@ -355,6 +355,21 @@ class TaskRunner:
             self._running.discard(task_id)
 
     async def _run(self, task_id: str, trigger: str) -> str | None:
+        calendar: list[str] | None = None
+        with self.db.session() as db:
+            peek = db.get(ScheduledTask, task_id)
+            morning = peek is not None and peek.review == "morning"
+            uid, tz = (peek.user_id, peek.timezone) if peek is not None else ("", "UTC")
+        if morning:  # today's events, read before the run (read-only; None if not connected)
+            from vero.services.reviews import calendar_today
+
+            calendar = await calendar_today(
+                self.db,
+                self.settings,
+                uid,
+                tz,
+                transport=self.chat.tool_context_overrides.get("google_transport"),
+            )
         with self.db.session() as db:
             t = db.get(ScheduledTask, task_id)
             if t is None:
@@ -375,7 +390,8 @@ class TaskRunner:
             if t.review:  # facts from the database; the model only writes, with no tools
                 from vero.services.reviews import build_prompt
 
-                prompt, only = build_prompt(db, t, datetime.now(UTC)), []
+                prompt = build_prompt(db, t, datetime.now(UTC), calendar=calendar)
+                only = []
             else:
                 local = datetime.now(UTC).astimezone(zone(t.timezone))
                 prompt = (

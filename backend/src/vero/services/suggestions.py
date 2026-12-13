@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from vero.models import Goal, PendingAction, Suggestion, Todo
+from vero.models import FollowUp, Goal, PendingAction, Suggestion, Todo
 from vero.services.audit import audit
 
 MAX_NEW = 20
@@ -34,6 +34,7 @@ KINDS = {
     "goal_quiet": "Goals with no progress for a week",
     "goal_due": "Goals whose date is close",
     "approvals": "Actions waiting a day for approval",
+    "waiting": "Follow-ups with no reply",
 }
 
 
@@ -117,6 +118,28 @@ def _candidates(db: Session, user_id: str, now: datetime) -> list[dict[str, Any]
                         "sensitive": g.sensitive,
                     }
                 )
+
+    for f in db.scalars(
+        select(FollowUp)
+        .where(FollowUp.user_id == user_id, FollowUp.done.is_(False))
+        .order_by(FollowUp.created_at)
+    ):
+        since = _aware(f.created_at) or now
+        quiet = (now - since).days
+        if quiet >= max(1, f.nudge_after_days):
+            out.append(
+                {
+                    "kind": "waiting",
+                    "key": f"waiting:{f.id}:{week.year}-{week.week}",
+                    "title": f"Still waiting on {f.who}: {_q(f.what)} ({_days(quiet)})",
+                    "body": "Add a to-do to follow up? Vero won't contact anyone for you.",
+                    "action": {
+                        "type": "add_todo",
+                        "title": f"Follow up with {f.who} about {f.what}"[:300],
+                    },
+                    "sensitive": False,
+                }
+            )
 
     waiting = int(
         db.scalar(

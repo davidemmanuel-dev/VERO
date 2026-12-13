@@ -182,6 +182,15 @@ export type Suggestion = {
   sensitive: boolean;
   created_at: string;
 };
+export type FollowUp = {
+  id: string;
+  who: string;
+  what: string;
+  nudge_after_days: number;
+  done: boolean;
+  created_at: string;
+  done_at: string | null;
+};
 export type SuggestionKind = { kind: string; label: string; muted: boolean; accepted: number; dismissed: number };
 export type PendingAction = {
   id: string;
@@ -205,6 +214,7 @@ export type TaskBody = {
   timezone?: string;
   model?: string | null;
   private?: boolean;
+  tools?: string[];
 };
 export type Integrations = {
   google: { available: boolean; connected: boolean; email: string | null; services: string[]; scopes: string[] };
@@ -720,6 +730,12 @@ export const api = {
   ) => request<Goal>("PATCH", `/api/goals/${id}`, body),
   goalProgress: (id: string, text: string) => request<Goal>("POST", `/api/goals/${id}/progress`, { text }),
   deleteGoal: (id: string) => request<void>("DELETE", `/api/goals/${id}`),
+  followUps: () => request<FollowUp[]>("GET", "/api/follow-ups"),
+  createFollowUp: (body: { who: string; what: string; nudge_after_days?: number }) =>
+    request<FollowUp>("POST", "/api/follow-ups", body),
+  editFollowUp: (id: string, body: { who?: string; what?: string; nudge_after_days?: number; done?: boolean }) =>
+    request<FollowUp>("PATCH", `/api/follow-ups/${id}`, body),
+  deleteFollowUp: (id: string) => request<void>("DELETE", `/api/follow-ups/${id}`),
   suggestions: () => request<Suggestion[]>("GET", "/api/suggestions"),
   acceptSuggestion: (id: string) =>
     request<{ type: string; panel?: string | null; gone?: boolean }>("POST", `/api/suggestions/${id}/accept`),

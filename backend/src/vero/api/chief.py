@@ -7,13 +7,15 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AfterValidator, BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from vero.api.deps import current_user, get_db
 from vero.api.schemas import ObjId
-from vero.models import Goal, Suggestion, User
+from vero.models import FollowUp, Goal, Suggestion, User
 from vero.services import goals as goal_svc
 from vero.services import suggestions as sug_svc
+from vero.services.audit import audit
 
 router = APIRouter(prefix="/api", tags=["chief"])
 
@@ -119,6 +121,120 @@ def delete_goal(
     gid: ObjId, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> None:
     goal_svc.delete_goal(db, _owned_goal(db, user, gid))
+    db.commit()
+
+
+# -- follow-ups -------------------------------------------------------------------------------
+MAX_FOLLOW_UPS = 100
+
+
+class FollowUpIn(BaseModel):
+    who: str = Field(min_length=1, max_length=120)
+    what: str = Field(min_length=1, max_length=300)
+    nudge_after_days: int = Field(default=3, ge=1, le=60)
+
+
+class FollowUpPatch(BaseModel):
+    who: str | None = Field(default=None, min_length=1, max_length=120)
+    what: str | None = Field(default=None, min_length=1, max_length=300)
+    nudge_after_days: int | None = Field(default=None, ge=1, le=60)
+    done: bool | None = None
+
+
+class FollowUpOut(BaseModel):
+    id: str
+    who: str
+    what: str
+    nudge_after_days: int
+    done: bool
+    created_at: Utc
+    done_at: Utc | None
+
+
+def _fu(f: FollowUp) -> FollowUpOut:
+    return FollowUpOut.model_validate(f, from_attributes=True)
+
+
+def _owned_fu(db: Session, user: User, fid: str) -> FollowUp:
+    f = db.get(FollowUp, fid)
+    if f is None or f.user_id != user.id:
+        raise HTTPException(404, "Follow-up not found")
+    return f
+
+
+def _one_line(s: str) -> str:
+    return " ".join(s.split())
+
+
+@router.get("/follow-ups", response_model=list[FollowUpOut])
+def follow_ups(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> list[FollowUpOut]:
+    """Open follow-ups, oldest first, then the last 20 closed ones."""
+    rows = db.scalars(
+        select(FollowUp)
+        .where(FollowUp.user_id == user.id, FollowUp.done.is_(False))
+        .order_by(FollowUp.created_at)
+    )
+    closed = db.scalars(
+        select(FollowUp)
+        .where(FollowUp.user_id == user.id, FollowUp.done.is_(True))
+        .order_by(FollowUp.done_at.desc())
+        .limit(20)
+    )
+    return [_fu(f) for f in [*rows, *closed]]
+
+
+@router.post("/follow-ups", response_model=FollowUpOut, status_code=201)
+def create_follow_up(
+    body: FollowUpIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> FollowUpOut:
+    who, what = _one_line(body.who), _one_line(body.what)
+    if not who or not what:
+        raise HTTPException(400, "Say who you're waiting on, and for what.")
+    count = db.scalar(
+        select(func.count())
+        .select_from(FollowUp)
+        .where(FollowUp.user_id == user.id, FollowUp.done.is_(False))
+    )
+    if int(count or 0) >= MAX_FOLLOW_UPS:
+        raise HTTPException(400, f"You can have up to {MAX_FOLLOW_UPS} open follow-ups.")
+    f = FollowUp(user_id=user.id, who=who, what=what, nudge_after_days=body.nudge_after_days)
+    db.add(f)
+    db.flush()
+    audit(db, user.id, "follow_up.created", follow_up=f.id)
+    db.commit()
+    return _fu(f)
+
+
+@router.patch("/follow-ups/{fid}", response_model=FollowUpOut)
+def edit_follow_up(
+    fid: ObjId,
+    body: FollowUpPatch,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> FollowUpOut:
+    f = _owned_fu(db, user, fid)
+    if body.who is not None and _one_line(body.who):
+        f.who = _one_line(body.who)
+    if body.what is not None and _one_line(body.what):
+        f.what = _one_line(body.what)
+    if body.nudge_after_days is not None:
+        f.nudge_after_days = body.nudge_after_days
+    if body.done is not None and body.done != f.done:
+        f.done, f.done_at = body.done, (datetime.now(UTC) if body.done else None)
+    audit(db, user.id, "follow_up.updated", follow_up=f.id, done=f.done)
+    db.commit()
+    return _fu(f)
+
+
+@router.delete("/follow-ups/{fid}", status_code=204)
+def delete_follow_up(
+    fid: ObjId, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> None:
+    f = _owned_fu(db, user, fid)
+    audit(db, user.id, "follow_up.deleted", follow_up=f.id)
+    db.delete(f)
     db.commit()
 
 
