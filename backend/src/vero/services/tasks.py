@@ -87,6 +87,10 @@ class TaskInput:
     name: str | None = None
     tools: list[str] | None = None
     model: str | None = None
+    private: bool = False
+
+
+NO_LOCAL_MODEL = "Private needs a local model, and none is set up on this server."
 
 
 def from_request(text: str, timezone: str) -> TaskInput:
@@ -109,7 +113,11 @@ def account_tools_of(db: Session, user_id: str) -> dict[str, Any]:
     return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
 
 
-def _check(db: Session, settings: Settings, user: User, data: TaskInput) -> Schedule:
+def _check(
+    db: Session, settings: Settings, user: User, data: TaskInput, local_model: str | None
+) -> Schedule:
+    if data.private and local_model is None:
+        raise TaskError(NO_LOCAL_MODEL)
     prompt = data.prompt.strip()
     if not prompt:
         raise TaskError("Say what Vero should do.")
@@ -121,6 +129,8 @@ def _check(db: Session, settings: Settings, user: User, data: TaskInput) -> Sche
         sched = parse_schedule(data.schedule, data.timezone)
     except ScheduleError as exc:
         raise TaskError(str(exc)) from None
+    if data.private:  # a local model has no tools, and a private task has no cloud model
+        data.tools, data.model = [], None
     offered = tools_for_chat(settings, None, account_tools_of(db, user.id))
     unknown = [t for t in data.tools or [] if t not in offered]
     if unknown:
@@ -128,11 +138,19 @@ def _check(db: Session, settings: Settings, user: User, data: TaskInput) -> Sche
     return sched
 
 
-def create_task(db: Session, settings: Settings, user: User, data: TaskInput) -> ScheduledTask:
+def create_task(
+    db: Session,
+    settings: Settings,
+    user: User,
+    data: TaskInput,
+    *,
+    local_model: str | None = None,
+) -> ScheduledTask:
+    """`local_model`: the model private tasks would use (None: there is none)."""
     count = len(list(db.scalars(select(ScheduledTask.id).where(ScheduledTask.user_id == user.id))))
     if count >= MAX_TASKS:
         raise TaskError(f"You can have up to {MAX_TASKS} scheduled tasks.")
-    sched = _check(db, settings, user, data)
+    sched = _check(db, settings, user, data, local_model)
     now = datetime.now(UTC)
     t = ScheduledTask(
         user_id=user.id,
@@ -145,20 +163,36 @@ def create_task(db: Session, settings: Settings, user: User, data: TaskInput) ->
         timezone=data.timezone,
         tools=list(data.tools or []),
         model=data.model,
+        private=data.private,
         enabled=True,
         next_run_at=sched.next_after(now, zone(data.timezone)),
     )
     db.add(t)
     db.flush()
-    audit(db, user.id, "task.created", task=t.id, schedule=t.schedule_text, tools=len(t.tools))
+    audit(
+        db,
+        user.id,
+        "task.created",
+        task=t.id,
+        schedule=t.schedule_text,
+        tools=len(t.tools),
+        private=t.private,
+    )
     return t
 
 
 def update_task(
-    db: Session, settings: Settings, user: User, t: ScheduledTask, changes: dict[str, Any]
+    db: Session,
+    settings: Settings,
+    user: User,
+    t: ScheduledTask,
+    changes: dict[str, Any],
+    *,
+    local_model: str | None = None,
 ) -> ScheduledTask:
-    if t.review and any(k in changes for k in ("prompt", "tools", "model")):
+    if t.review and any(k in changes for k in ("prompt", "tools", "model", "private")):
         raise TaskError("Change a review in its review settings.")
+    private = changes["private"] if changes.get("private") is not None else t.private
     data = TaskInput(
         schedule=changes.get("schedule") or t.schedule_text,
         prompt=changes.get("prompt") or t.prompt,
@@ -166,19 +200,22 @@ def update_task(
         name=changes.get("name") or t.name,
         tools=changes["tools"] if changes.get("tools") is not None else list(t.tools or []),
         model=changes.get("model", t.model),
+        private=bool(private),
     )
-    sched = _check(db, settings, user, data)
+    # Turning Private off needs no local model; keeping or turning it on does.
+    sched = _check(db, settings, user, data, local_model)
     t.name, t.prompt, t.timezone = data.name or t.name, data.prompt.strip(), data.timezone
     t.kind, t.cron, t.run_at = sched.kind, sched.cron, sched.run_at
     t.schedule_text = data.schedule.strip()[:200]
     t.tools, t.model = list(data.tools or []), data.model
+    t.private = data.private
     if "enabled" in changes and changes["enabled"] is not None:
         t.enabled = bool(changes["enabled"])
     t.retries = 0
     t.next_run_at = sched.next_after(datetime.now(UTC), zone(t.timezone)) if t.enabled else None
     if t.enabled and t.next_run_at is None:
         raise TaskError("That time has already passed.")
-    audit(db, user.id, "task.updated", task=t.id, enabled=t.enabled)
+    audit(db, user.id, "task.updated", task=t.id, enabled=t.enabled, private=t.private)
     return t
 
 
@@ -287,13 +324,20 @@ class TaskRunner:
 
     def _conversation(self, db: Session, t: ScheduledTask) -> str:
         conv = db.get(Conversation, t.conversation_id) if t.conversation_id else None
-        if conv is None or conv.user_id != t.user_id:
+        # A chat is never switched between private and not: a new one when the task was.
+        if conv is None or conv.user_id != t.user_id or conv.private != t.private:
+            model = t.model or self.settings.default_model
+            if t.private:
+                # No local model: the chat still is private, so the run fails rather
+                # than fall back to the cloud (ChatService refuses it).
+                model = self.chat.registry.private_model(self.settings.private_model) or model
             conv = Conversation(
                 user_id=t.user_id,
-                model=t.model or self.settings.default_model,
+                model=model,
                 title=f"Scheduled: {t.name}"[:200],
                 title_generated=True,
                 mode="think",
+                private=t.private,
             )
             db.add(conv)
             db.flush()
@@ -339,7 +383,7 @@ class TaskRunner:
                     f"({t.timezone}). The user isn't watching: reading tools work, and anything "
                     f"that would act is saved for their approval instead.\n\n{t.prompt}"
                 )
-                only = list(t.tools or []) or None
+                only = [] if t.private else (list(t.tools or []) or None)
         parts: list[str] = []
         error: str | None = None
         cost: float | None = None

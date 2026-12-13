@@ -137,6 +137,8 @@ export type ScheduledTask = {
   tools: string[];
   model: string | null;
   review: "daily" | "weekly" | null;
+  /** Only the local model runs it: no tools, never the cloud. */
+  private: boolean;
   enabled: boolean;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -151,6 +153,8 @@ export type ReviewSetting = {
   time: string;
   day: string | null;
   timezone: string;
+  /** Written by the local model. */
+  private: boolean;
   task_id: string;
 };
 export type Reviews = { daily?: ReviewSetting; weekly?: ReviewSetting };
@@ -175,6 +179,7 @@ export type TaskBody = {
   name?: string;
   timezone?: string;
   model?: string | null;
+  private?: boolean;
 };
 export type Integrations = {
   google: { available: boolean; connected: boolean; email: string | null; services: string[]; scopes: string[] };
@@ -682,7 +687,10 @@ export const api = {
   disconnectGoogle: () => request<{ revoked: boolean }>("DELETE", "/api/integrations/google"),
   tasks: () => request<ScheduledTask[]>("GET", "/api/tasks"),
   reviews: () => request<Reviews>("GET", "/api/reviews"),
-  setReview: (kind: "daily" | "weekly", body: { enabled: boolean; time: string; day?: string | null; timezone: string }) =>
+  setReview: (
+    kind: "daily" | "weekly",
+    body: { enabled: boolean; time: string; day?: string | null; timezone: string; private?: boolean },
+  ) =>
     request<Reviews>("PUT", `/api/reviews/${kind}`, body),
   createTask: (body: TaskBody) => request<ScheduledTask>("POST", "/api/tasks", body),
   editTask: (id: string, body: TaskBody & { enabled?: boolean }) =>

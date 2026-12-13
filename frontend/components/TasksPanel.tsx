@@ -3,9 +3,12 @@
 // Scheduled tasks: things Vero does on a schedule ("every weekday at 7am, brief me…"), their
 // run history, and the actions they asked to take. Nobody is watching a scheduled run, so it
 // may only read; anything that writes, sends or deletes waits here for your approval.
+// A private task (and by default a review, when a local model is set up) is answered by the
+// local model only: no tools, nothing sent to the cloud.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, notifyApi, type PendingAction, type Reviews, type ScheduledTask, type TaskRun } from "@/lib/api";
+import { IconShield } from "./Icons";
 import { errText } from "./KnowledgePanel";
 import { ActionPreview } from "./ToolSteps";
 import { ChannelPicker } from "./Notifications";
@@ -78,15 +81,27 @@ function ActionCard({ a, busy, onApprove, onDeny }: { a: PendingAction; busy: bo
   );
 }
 
+function PrivateBadge() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-emerald-300">
+      <IconShield className="h-3.5 w-3.5" />
+      Private
+    </span>
+  );
+}
+
 function TaskCard({
   t,
   busy,
   act,
+  hasLocal,
   onOpenChat,
 }: {
   t: ScheduledTask;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
+  /** A local model is set up, so the task can be made private. */
+  hasLocal: boolean;
   onOpenChat?: (id: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -109,6 +124,7 @@ function TaskCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="truncate text-sm font-medium text-white">{t.name}</span>
+            {t.private && <PrivateBadge />}
             {!t.enabled && <span className="rounded-full bg-white/10 px-2 text-xs text-zinc-400">Paused</span>}
           </div>
           <p className="text-xs text-zinc-400">{t.schedule_label}</p>
@@ -168,6 +184,18 @@ function TaskCard({
             Edit
           </button>
         )}
+        {!t.review && (hasLocal || t.private) && (
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={t.private}
+            title="Private: only your local model runs it, with no tools. Nothing is sent to the cloud."
+            onClick={() => void act(() => api.editTask(t.id, { private: !t.private }))}
+            className={chip}
+          >
+            Private
+          </button>
+        )}
         <ChannelPicker
           name={t.name}
           channels={t.notify_channels}
@@ -209,23 +237,43 @@ function ReviewSettings({
   reviews,
   busy,
   act,
+  hasLocal,
 }: {
   reviews: Reviews | null;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
+  hasLocal: boolean;
 }) {
   const [dailyTime, setDailyTime] = useState(reviews?.daily?.time ?? "18:00");
   const [weeklyTime, setWeeklyTime] = useState(reviews?.weekly?.time ?? "17:00");
   const [day, setDay] = useState(reviews?.weekly?.day ?? "friday");
   const tz = localZone();
+  const saved = [reviews?.daily, reviews?.weekly].filter((r) => r !== undefined);
+  // New reviews are private when a local model is set up; saved ones show their setting.
+  const [priv, setPriv] = useState(saved.length ? saved.every((r) => r.private) : hasLocal);
+  const isPrivate = hasLocal && priv;
   const save = (kind: "daily" | "weekly", enabled: boolean, time: string, d?: string) =>
-    void act(() => api.setReview(kind, { enabled, time, day: d ?? null, timezone: tz }));
+    void act(() =>
+      api.setReview(kind, { enabled, time, day: d ?? null, timezone: tz, ...(hasLocal ? { private: priv } : {}) }),
+    );
+  const setPrivate = (on: boolean) => {
+    setPriv(on);
+    void act(async () => {
+      for (const kind of ["daily", "weekly"] as const) {
+        const r = reviews?.[kind];
+        if (r) await api.setReview(kind, { enabled: r.enabled, time: r.time, day: r.day, timezone: r.timezone, private: on });
+      }
+    });
+  };
   const dailyOn = !!reviews?.daily?.enabled;
   const weeklyOn = !!reviews?.weekly?.enabled;
   const small = "rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-zinc-100";
   return (
     <section aria-label="Reviews" className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.02] p-3">
-      <h3 className="text-sm font-medium text-zinc-200">Reviews</h3>
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-medium text-zinc-200">Reviews</h3>
+        {isPrivate && <PrivateBadge />}
+      </div>
       <p className="text-xs text-zinc-500">
         A summary of what you did, open to-dos, deadlines and what&apos;s waiting for you, with a few suggested next
         steps. Reviews only write; they use no tools.
@@ -287,6 +335,25 @@ function ReviewSettings({
           className={small}
         />
       </div>
+      {hasLocal && (
+        <label className="flex items-start gap-2 text-sm text-zinc-200">
+          <input
+            type="checkbox"
+            checked={priv}
+            disabled={busy}
+            onChange={(e) => setPrivate(e.target.checked)}
+            className="mt-1"
+          />
+          <span>
+            Write reviews with my local model (private)
+            <span className="block text-xs text-zinc-500">
+              {priv
+                ? "Nothing goes to the cloud. Private chats are listed too."
+                : "A cloud model writes them. Private chats are left out."}
+            </span>
+          </span>
+        </label>
+      )}
     </section>
   );
 }
@@ -295,7 +362,9 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
   const [tasks, setTasks] = useState<ScheduledTask[] | null>(null);
   const [actions, setActions] = useState<PendingAction[]>([]);
   const [reviews, setReviews] = useState<Reviews | null>(null);
+  const [hasLocal, setHasLocal] = useState(false);
   const [request, setRequest] = useState("");
+  const [makePrivate, setMakePrivate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -314,6 +383,12 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+  useEffect(() => {
+    api
+      .models()
+      .then((m) => setHasLocal(!!m.private_model))
+      .catch(() => setHasLocal(false));
+  }, []);
 
   const act = useCallback(
     async (fn: () => Promise<unknown>): Promise<boolean> => {
@@ -351,7 +426,8 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
   async function create(e: FormEvent) {
     e.preventDefault();
     if (!request.trim()) return;
-    if (await act(() => api.createTask({ request: request.trim(), timezone: localZone() }))) setRequest("");
+    const body = { request: request.trim(), timezone: localZone(), ...(hasLocal && makePrivate ? { private: true } : {}) };
+    if (await act(() => api.createTask(body))) setRequest("");
   }
 
   return (
@@ -402,7 +478,9 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
           </section>
         )}
 
-        {reviews !== null && <ReviewSettings reviews={reviews} busy={busy} act={act} />}
+        {reviews !== null && (
+          <ReviewSettings key={hasLocal ? "local" : "cloud"} reviews={reviews} busy={busy} act={act} hasLocal={hasLocal} />
+        )}
 
         <form onSubmit={create} className="space-y-2">
           <label htmlFor="task-request" className="block text-sm font-medium text-zinc-200">
@@ -425,6 +503,22 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
               When, then a comma, then what to do. Times are in {localZone()}. At most every 5 minutes.
             </span>
           </div>
+          {hasLocal && (
+            <label className="flex items-start gap-2 text-sm text-zinc-200">
+              <input
+                type="checkbox"
+                checked={makePrivate}
+                onChange={(e) => setMakePrivate(e.target.checked)}
+                className="mt-1"
+              />
+              <span>
+                Private: local model only, no tools
+                <span className="block text-xs text-zinc-500">
+                  It can read your sensitive memories but can&apos;t search, read email or act. Nothing goes to the cloud.
+                </span>
+              </span>
+            </label>
+          )}
         </form>
 
         <section aria-label="Your tasks" className="space-y-2">
@@ -440,6 +534,7 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
                   t={t}
                   busy={busy}
                   act={act}
+                  hasLocal={hasLocal}
                   onOpenChat={
                     onOpenChat
                       ? (id) => {

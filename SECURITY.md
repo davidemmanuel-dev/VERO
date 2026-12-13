@@ -111,6 +111,22 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     dropped, owner-only, export), `tests/test_private.py` (a sensitive memory reaches the local
     model and the zero-outbound check still holds), `e2e/sensitive.spec.ts`.
 
+- ✅ (Finish 5) **Private scheduled tasks and reviews.** A task can be marked **Private**, and
+  a new daily or weekly review is private by default when a local model is set up. A private
+  task runs in a private chat, so the private-chat rules above apply unchanged: only the
+  local model answers, with no tools (the task's tools and model are dropped), and it may read
+  sensitive memories. There is **no cloud fallback**: if the local model is gone, the run
+  fails with "no local model" and is retried like any failed run. Making a task private
+  needs a local model (400 otherwise); switching a task between private and not starts a new
+  chat, so a cloud model never reads a private run's history.
+  - **Leak fixed:** a review lists recent chat titles, and it used to include private chats'
+    titles (written by the local model from private content) even when a cloud model wrote
+    the review. Now a review lists private chats only when it is itself private.
+  - *Tests:* `tests/test_private_tasks.py` (8: zero outbound connections and no cloud call
+    for a private task and a private review, the sensitive memory reaches the local model,
+    no tools, no fallback, 400 without a local model, a new chat on switching, the review
+    default, private titles kept from a cloud review), `e2e/private-tasks.spec.ts`.
+
 ### T3. Data leakage between users
 - ✅ **Temporary chats** don't read or suggest memories, get no generated title, are left out of
   the chat list and search, and are erased (messages, search index, attached files, Agent SDK

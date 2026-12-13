@@ -72,6 +72,9 @@ test("scheduled tasks: add from a sentence, run now, pause, edit, approve a queu
 
   // A daily review: facts from the database, written up with no tools.
   const reviews = panel.getByRole("region", { name: "Reviews" });
+  // A cloud model writes this one (private reviews: private-tasks.spec.ts).
+  const local = reviews.getByRole("checkbox", { name: /Write reviews with my local model/ });
+  if (await local.isChecked()) await local.uncheck();
   await reviews.getByLabel("Daily review time").fill("18:30");
   const dailyOn = reviews.getByRole("checkbox", { name: "Daily review at" });
   await dailyOn.click(); // saved first, then shown as on

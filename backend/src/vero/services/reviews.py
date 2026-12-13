@@ -30,6 +30,7 @@ from vero.models import (
     WatchEvent,
 )
 from vero.services import tasks as task_svc
+from vero.services.audit import audit
 from vero.services.schedule import zone
 
 KINDS = ("daily", "weekly")
@@ -65,21 +66,33 @@ def _day(dt: datetime | None, tz: str) -> str:
     return a.astimezone(zone(tz)).strftime("%a %d %b %H:%M") if a else ""
 
 
-def gather(db: Session, user_id: str, since: datetime, now: datetime, tz: str) -> str:
-    """The review's facts as plain lines."""
+def gather(
+    db: Session,
+    user_id: str,
+    since: datetime,
+    now: datetime,
+    tz: str,
+    *,
+    include_private: bool = False,
+) -> str:
+    """The review's facts as plain lines.
+
+    `include_private`: list private chats' titles too. Only for a review a local model
+    writes: a private chat's title was written from private content, so it never goes
+    to a cloud model.
+    """
     lines: list[str] = []
 
+    where = [
+        Conversation.user_id == user_id,
+        Conversation.temporary.is_(False),
+        Conversation.updated_at >= since,
+        ~Conversation.title.startswith("Scheduled:"),
+    ]
+    if not include_private:
+        where.append(Conversation.private.is_(False))
     chats = list(
-        db.scalars(
-            select(Conversation)
-            .where(
-                Conversation.user_id == user_id,
-                Conversation.temporary.is_(False),
-                Conversation.updated_at >= since,
-                ~Conversation.title.startswith("Scheduled:"),
-            )
-            .order_by(Conversation.updated_at.desc())
-        )
+        db.scalars(select(Conversation).where(*where).order_by(Conversation.updated_at.desc()))
     )
     lines.append(f"Chats active in this period: {len(chats)}")
     lines += [f"- {_clean(c.title)}" for c in chats[:LIST_MAX]]
@@ -162,7 +175,7 @@ def build_prompt(db: Session, t: ScheduledTask, now: datetime) -> str:
     # Since the last review, but never more than two periods back.
     since = max(_aware(t.last_run_at) or now - period, now - 2 * period)
     local = now.astimezone(zone(t.timezone))
-    facts = gather(db, t.user_id, since, now, t.timezone)
+    facts = gather(db, t.user_id, since, now, t.timezone, include_private=t.private)
     return (
         f"Write the user's {kind} review for {local:%A %d %B %Y} ({t.timezone}), covering "
         f"since {_day(since, t.timezone)}. Use these headings: What you did, Open to-dos, "
@@ -213,6 +226,7 @@ def get_reviews(db: Session, user_id: str) -> dict[str, Any]:
             "time": f"{m.group(2)}:{m.group(3)}" if m else "18:00",
             "day": m.group(1) if m and kind == "weekly" else None,
             "timezone": t.timezone,
+            "private": t.private,
             "task_id": t.id,
         }
     return out
@@ -227,7 +241,12 @@ def set_review(
     time: str,
     day: str | None,
     timezone: str,
+    *,
+    private: bool | None = None,
+    local_model: str | None = None,
 ) -> ScheduledTask | None:
+    """`private`: written by the local model. None keeps an existing review's setting; a
+    new review is private whenever a local model is set up (`local_model`)."""
     if kind not in KINDS:
         raise ReviewError("A review is daily or weekly.")
     existing = _review_tasks(db, user.id).get(kind)
@@ -245,7 +264,9 @@ def set_review(
                     prompt=TASK_TEXT.format(kind=kind),
                     timezone=timezone,
                     name=NAMES[kind],
+                    private=local_model is not None if private is None else private,
                 ),
+                local_model=local_model,
             )
             t.review = kind
         else:
@@ -255,7 +276,13 @@ def set_review(
                 user,
                 existing,
                 {"schedule": schedule, "timezone": timezone, "enabled": enabled},
+                local_model=local_model,
             )
+            if private is not None and private != t.private:
+                if private and local_model is None:
+                    raise task_svc.TaskError(task_svc.NO_LOCAL_MODEL)
+                t.private = private
+                audit(db, user.id, "task.updated", task=t.id, private=private)
     except task_svc.TaskError as exc:
         raise ReviewError(str(exc)) from None
     t.tools = []
