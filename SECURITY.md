@@ -747,6 +747,11 @@ shell tools. Vero disables all of that explicitly:
 - ✅ Dependencies are pinned by lockfiles (`uv.lock`, `package-lock.json`). Docker and CI install
   with `uv sync --locked` and `npm ci --ignore-scripts` (no dependency install scripts).
   `pip-audit` and `npm audit` run in CI, and both were clean at M1.
+- ✅ **Secret scanning:** every CI run scans every commit (not only the change) with gitleaks,
+  a pinned version whose download is checked against its SHA-256; a finding fails the build.
+  Known fake values (test data) are listed by exact fingerprint in `.gitleaksignore`, so the
+  same value elsewhere is still reported. A real key that reaches git must be revoked, not
+  just removed: it remains in the history.
 - ✅ No `exec()` of user code and no in-app plugin editor. MCP connections run programs, but
   only those the operator lists in `mcp.json`; review an MCP server like any other dependency
   before adding it. `mcp` and `jsonschema` are direct, locked dependencies.
