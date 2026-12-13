@@ -84,7 +84,8 @@ def test_a_spoken_turn_moves_opus_to_sonnet_unless_you_choose(
     send(owner, cid, "and typed?")
     assert made[0].options.model == "claude-opus-5-5"
     # Settings > Voice > Model for spoken replies wins.
-    assert owner.put("/api/settings/voice.model", json={"value": "claude:claude-haiku-5-5"}).is_success
+    r = owner.put("/api/settings/voice.model", json={"value": "claude:claude-haiku-5-5"})
+    assert r.is_success
     made.clear()
     send(owner, cid, "quick one", spoken=True)
     assert made[0].options.model == "claude-haiku-5-5"
