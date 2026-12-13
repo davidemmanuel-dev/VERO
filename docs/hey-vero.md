@@ -5,35 +5,38 @@ small models running in WebAssembly. Nothing is sent anywhere until it hears the
 Then only the last two seconds go to your own speech service, to double-check that "Vero"
 was said. After that, the Call screen opens already listening.
 
-Two of the models ship with Vero (`frontend/public/wake/`, from openWakeWord). The third one
-is the model for **your** wake word. You train it once and put it on your server. Until it's
-there, the **Hey Vero** button doesn't appear.
+All three models ship with Vero. Two are openWakeWord's feature models
+(`frontend/public/wake/`). The third one, the model for "Hey Vero" itself, was trained for
+Vero (`backend/src/vero/assets/hey_vero.onnx`, see its `NOTICE.txt`). So **Hey Vero works out
+of the box**: the button shows up next to the message box whenever speech to text is set up
+(`VERO_VOICE_STT`). To hide it, set `VERO_VOICE_WAKE=false`.
 
-## 1. Train the model (about an hour, free)
+## 1. Retrain it, only if it misses you
 
-Use openWakeWord's simple Google Colab notebook. It's linked from the "Training New Models"
-section of the [openWakeWord README](https://github.com/dscripka/openWakeWord#training-new-models).
+The shipped model learned from about 900 synthetic voices. If it rarely wakes for you, or
+wakes too often, train your own. Either way is free:
 
-1. Open the notebook and sign in with a Google account.
-2. Set the target phrase to `hey vero`. Listen to the sample it generates. If it doesn't
-   sound like how you say it, try another spelling, such as `hey vearo` or `hey veh-ro`.
-   The spelling only shapes the synthetic voices; what matters is how it sounds.
-3. Run all cells. Training makes thousands of synthetic voices saying the phrase, plus
-   negative examples, so you don't need to record anything.
-4. Download the **`.onnx`** file it produces.
+- **Google Colab** (about an hour, no setup). Use openWakeWord's simple notebook, linked from
+  the "Training New Models" section of the
+  [openWakeWord README](https://github.com/dscripka/openWakeWord#training-new-models). Set the
+  target phrase to `hey vero`, or a spelling that sounds more like you (`hey vearo`,
+  `hey veh-ro`). Run all cells and download the **`.onnx`** file. The notebook only ever
+  sees the phrase.
+- **Vero's own script**, which made the shipped model: `backend/scripts/train_wake.py`. Its
+  `--help` lists the steps (generate, features, train, evaluate). It also prints how often
+  the model wakes and how often it wakes for nothing.
 
-The notebook runs on Google's computers and only ever sees the phrase "hey vero". None of
-your data goes there.
+## 2. Install your own model
 
-## 2. Install it on your server
+Copy it into Vero's data directory as `hey_vero.onnx`, next to `vero.db`. With Docker:
 
-Copy the file into Vero's data directory as `hey_vero.onnx`, for example
-`data/hey_vero.onnx` next to `vero.db`. To keep it somewhere else, set
-`VERO_VOICE_WAKE_MODEL=/path/to/model.onnx`.
+```bash
+docker compose cp hey_vero.onnx api:/data/hey_vero.onnx
+```
 
-Vero reads the file fresh each time, so no restart is needed. Reload the app, and the
-**Hey Vero** button shows up next to the message box. It's only offered when speech-to-text
-is configured (`VERO_VOICE_STT`).
+Your file is used instead of the shipped one. To keep it somewhere else, set
+`VERO_VOICE_WAKE_MODEL=/path/to/model.onnx`. Vero reads the file fresh each time, so just
+reload the app.
 
 ## 3. Use it
 

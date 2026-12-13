@@ -19,6 +19,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 DEFAULT_CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 
 
+# "Hey Vero" as trained for Vero (backend/scripts/train_wake.py); see docs/hey-vero.md.
+BUNDLED_WAKE_MODEL = Path(__file__).parent / "assets" / "hey_vero.onnx"
+
+
 class OpenAICompatEndpoint(BaseModel):
     """An operator-configured OpenAI-compatible endpoint (Ollama, OpenRouter, ...).
 
@@ -193,9 +197,11 @@ class Settings(BaseSettings):
     elevenlabs_live: bool = True
     elevenlabs_live_model: str = "scribe_v2_realtime"
     voice_max_seconds: int = Field(default=120, ge=5, le=600)
-    # "Hey Vero": your trained openWakeWord model (.onnx). Unset: <data_dir>/hey_vero.onnx if
-    # it exists. Detection runs in the browser; this file is only sent to signed-in users.
+    # "Hey Vero": an openWakeWord model (.onnx). Unset: <data_dir>/hey_vero.onnx if you put
+    # your own there, else the one that ships with Vero (vero/assets/hey_vero.onnx).
+    # Detection runs in the browser; the file is only sent to signed-in users.
     voice_wake_model: Path | None = None
+    voice_wake: bool = True  # false: no Hey Vero button at all
     # Notifications by email: an SMTP server you control or trust (only ever sends to the
     # address each user verified with a code). Off unless host and from are set.
     smtp_host: str | None = None
@@ -353,8 +359,13 @@ class Settings(BaseSettings):
         return f"sqlite:///{(self.data_dir / 'vero.db').resolve().as_posix()}"
 
     @property
-    def wake_model_path(self) -> Path:
-        return (self.voice_wake_model or self.data_dir / "hey_vero.onnx").resolve()
+    def wake_model_path(self) -> Path | None:
+        if not self.voice_wake:
+            return None
+        if self.voice_wake_model:
+            return self.voice_wake_model.resolve()
+        own = self.data_dir / "hey_vero.onnx"
+        return own.resolve() if own.is_file() else BUNDLED_WAKE_MODEL
 
     @property
     def resolved_backup_dir(self) -> Path:
