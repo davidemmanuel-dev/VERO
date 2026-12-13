@@ -688,6 +688,7 @@ class ChatService:
                     thinking=tm.thinking,
                     effort=tm.effort,
                     route=route.label() if route is not None else None,
+                    prewarm=spoken and not research,
                 ),
             }
 
