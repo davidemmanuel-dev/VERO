@@ -280,6 +280,8 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                     "predicate": r.predicate,
                     "object_id": r.object_id,
                     "value": r.value,
+                    "reason": r.reason,
+                    "because_id": r.because_id,
                     "happened_at": _iso(r.happened_at) if r.happened_at else None,
                     "status": r.status,
                     "source": r.source,

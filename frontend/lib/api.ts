@@ -99,6 +99,8 @@ export type GraphRelation = {
   predicate: GraphPredicate;
   object_id: string | null;
   value: string;
+  reason: string;
+  because_id: string | null;
   happened_at: string | null;
   status: "pending" | "active";
   source: "user" | "assistant";
@@ -790,6 +792,8 @@ export const api = {
     object_id?: string | null;
     value?: string;
     when?: string | null;
+    reason?: string;
+    because?: string | null;
   }) => request<GraphRelation>("POST", "/api/graph/relations", body),
   editGraphRelation: (
     id: string,

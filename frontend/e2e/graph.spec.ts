@@ -44,6 +44,16 @@ test("knowledge graph: review a suggestion, add, merge duplicates, graph view, d
   await expect(entry).toContainText(`decided “ship ${stamp} in spring”`);
   await expect(entry).toContainText(/(2 Nov|Nov 2),? 2026/); // the day picked, in any time zone
 
+  // Why: a reason, and the earlier fact that led to this one.
+  await panel.getByLabel("Fact about").selectOption({ label: who });
+  await panel.getByLabel("Relation").selectOption("decided");
+  await panel.getByLabel("Detail").fill(`hire for ${stamp}`);
+  await panel.getByLabel("Why (optional)").fill("the spring launch needs more hands");
+  await panel.getByLabel("Led to by").selectOption({ label: `${who} decided "ship ${stamp} in spring"` });
+  await panel.getByRole("button", { name: "Add fact" }).click();
+  await expect(entry).toContainText("Because: the spring launch needs more hands");
+  await expect(entry).toContainText(`Led to by: ${who} decided "ship ${stamp} in spring"`);
+
   // The graph view draws the entries; selecting one narrows the list to it.
   await panel.getByRole("button", { name: "Graph", exact: true }).click();
   const node = panel.getByRole("button", { name: `${who}, Person` });

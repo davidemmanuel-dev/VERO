@@ -470,6 +470,11 @@ class GraphRelation(Base):
         ForeignKey("graph_entities.id", ondelete="CASCADE"), nullable=True, index=True
     )
     value: Mapped[str] = mapped_column(String(300), default="")
+    # Why: in words, and/or the earlier fact that led to this one (the causal view).
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    because_id: Mapped[str | None] = mapped_column(
+        ForeignKey("graph_relations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # When it happened (or is due); facts without one are dated by when they were noted.
     happened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(16))  # pending | active
