@@ -394,3 +394,17 @@ def test_a_wake_model_ships_and_yours_wins(
     app.state.settings = settings.model_copy(update={"voice_wake": False})
     assert owner.get("/api/voice").json()["wake"] is False
     assert owner.get("/api/voice/wake-model").status_code == 404
+
+
+def test_the_shipped_wake_model_is_the_one_its_notice_describes() -> None:
+    import hashlib
+
+    from vero.api.voice import WAKE_MAX_BYTES
+    from vero.config import BUNDLED_WAKE_MODEL
+
+    data = BUNDLED_WAKE_MODEL.read_bytes()
+    assert 100 <= len(data) <= WAKE_MAX_BYTES  # what the server agrees to send
+    notice = (BUNDLED_WAKE_MODEL.parent / "NOTICE.txt").read_text()
+    assert f"sha256 {hashlib.sha256(data).hexdigest()}" in notice
+    # Calibrated: the app's fixed 0.5 is the operating point the NOTICE reports.
+    assert b"wake_shift" in data and "calibrate --threshold 0.7" in notice

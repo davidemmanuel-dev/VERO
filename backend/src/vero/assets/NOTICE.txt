@@ -1,0 +1,22 @@
+hey_vero.onnx: the "Hey Vero" wake-word model that ships with Vero.
+
+sha256 27f9038e0d7ecf51c40031f71dba5ecad463ba78a00466dc5b6f32bcacce5754
+
+Made with backend/scripts/train_wake.py (generate, features, train, calibrate --threshold 0.7).
+Input "x" [1, 16, 96] (openWakeWord v0.5.1 speech embeddings), output "y": "Hey Vero" at
+y > 0.5. Every clip it learned from was synthetic: no one's real voice was used.
+
+Sources
+- Voices: piper-sample-generator v2.0.0 (https://github.com/rhasspy/piper-sample-generator,
+  MIT) with its en_US-libritts_r-medium model, trained on LibriTTS-R (Koizumi et al., 2023,
+  CC BY 4.0). Speakers 0-819 trained the model; 820-903 were kept out to test it.
+- Features: openWakeWord v0.5.1 melspectrogram and embedding models (Apache-2.0), the
+  same files the browser uses (frontend/public/wake/).
+- Room sound: the impulse responses that ship with piper-sample-generator.
+
+Tested on the held-out speakers (synthetic speech, with room sound and background noise)
+- "hey vero": woke on 92.5% of 400 clips.
+- Ordinary sentences: woke on 8 of 2,936 clips (about 2.2 hours of non-stop speech).
+- Sound-alikes ("hey Pierro", "stay bureau", "hey there, euro"...): 40 of 1,000.
+A wake only sends those two seconds to your speech service; the call opens only if the
+words include "Vero". Real voices differ: if it misses you, retrain (docs/hey-vero.md).

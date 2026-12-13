@@ -13,8 +13,11 @@ of the box**: the button shows up next to the message box whenever speech to tex
 
 ## 1. Retrain it, only if it misses you
 
-The shipped model learned from about 900 synthetic voices. If it rarely wakes for you, or
-wakes too often, train your own. Either way is free:
+The shipped model learned from 820 synthetic voices, and was tested on 84 others it never
+heard. It woke on 92.5% of their "hey vero"s, and for 8 of 2,936 ordinary sentences (each of
+those sends two seconds to your speech service, which finds no "Vero"; no call opens). Real
+voices differ. If it rarely wakes for you, or wakes too often, train your own. Either way is
+free:
 
 - **Google Colab** (about an hour, no setup). Use openWakeWord's simple notebook, linked from
   the "Training New Models" section of the
@@ -23,8 +26,9 @@ wakes too often, train your own. Either way is free:
   `hey veh-ro`). Run all cells and download the **`.onnx`** file. The notebook only ever
   sees the phrase.
 - **Vero's own script**, which made the shipped model: `backend/scripts/train_wake.py`. Its
-  `--help` lists the steps (generate, features, train, evaluate). It also prints how often
-  the model wakes and how often it wakes for nothing.
+  `--help` lists the steps (generate, features, train, calibrate, evaluate). It also prints
+  how often the model wakes and how often it wakes for nothing. `calibrate` moves the score
+  you choose to the app's fixed 0.5.
 
 ## 2. Install your own model
 

@@ -60,7 +60,7 @@ def generate(a: argparse.Namespace) -> None:
     sys.path.insert(0, str(Path(a.psg).resolve()))
     import generate_samples as g  # piper-sample-generator
 
-    rng = random.Random(a.seed)
+    rng = random.Random(a.seed)  # noqa: S311 (training data, not security)
     torch.manual_seed(a.seed)
     lo, hi = map(int, a.speakers.split("-"))
     texts = [t.strip() for t in Path(a.texts).read_text().splitlines() if t.strip()]
@@ -237,7 +237,8 @@ def train(a: argparse.Namespace) -> None:
         if a.mine and epoch >= a.epochs // 2:
             model.eval()
             with torch.no_grad():
-                p_all = torch.cat([model(x[i : i + 8192]).squeeze(1) for i in range(0, len(y), 8192)])
+                chunks = [model(x[i : i + 8192]).squeeze(1) for i in range(0, len(y), 8192)]
+                p_all = torch.cat(chunks)
             model.train()
             hard = torch.where((y == 0) & (p_all > 0.05), a.mine, 1.0)
             print(f"  {int((hard > 1).sum())} hard negatives")
@@ -265,6 +266,30 @@ def train(a: argparse.Namespace) -> None:
     m.ir_version = 8  # what onnxruntime-web 1.x reads
     onnx.save(m, a.out)
     print(f"wrote {a.out} ({Path(a.out).stat().st_size} bytes)")
+
+
+def calibrate(a: argparse.Namespace) -> None:
+    """Move the model's operating point to the browser's fixed 0.5: a score of a.threshold
+    becomes 0.5 (sigmoid(z) -> sigmoid(z - logit(t))), so the app needs no per-model
+    setting and a model you train yourself still means what openWakeWord's do."""
+    import onnx
+    from onnx import helper, numpy_helper
+
+    m = onnx.load(a.model)
+    g = m.graph
+    sig = [n for n in g.node if n.op_type == "Sigmoid" and n.output[0] == g.output[0].name]
+    if len(sig) != 1:
+        raise SystemExit("expected the model to end in one Sigmoid")
+    shift = float(np.log(a.threshold / (1 - a.threshold)))
+    g.initializer.append(numpy_helper.from_array(np.array(shift, np.float32), "wake_shift"))
+    g.node.insert(
+        list(g.node).index(sig[0]),
+        helper.make_node("Sub", [sig[0].input[0], "wake_shift"], ["wake_shifted"]),
+    )
+    sig[0].input[0] = "wake_shifted"
+    onnx.checker.check_model(m)
+    onnx.save(m, a.out)
+    print(f"wrote {a.out}: a raw score of {a.threshold} is now 0.5")
 
 
 # -- 4. evaluate ------------------------------------------------------------------------------
@@ -341,6 +366,10 @@ def main() -> None:
     t.add_argument("--weight-decay", type=float, default=1e-2)
     t.add_argument("--mine", type=float, default=10.0, help="weight of hard negatives; 0: off")
     t.add_argument("--seed", type=int, default=0)
+    c = sub.add_parser("calibrate")
+    c.add_argument("--model", required=True)
+    c.add_argument("--threshold", type=float, required=True)
+    c.add_argument("--out", required=True)
     e = sub.add_parser("evaluate")
     e.add_argument("--model", required=True)
     e.add_argument("--positive", required=True)
@@ -351,7 +380,9 @@ def main() -> None:
     e.add_argument("--max-neg", type=int, default=100_000)
     e.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
-    {"generate": generate, "features": features, "train": train, "evaluate": evaluate}[a.step](a)
+    steps = {"generate": generate, "features": features, "train": train}
+    steps |= {"calibrate": calibrate, "evaluate": evaluate}
+    steps[a.step](a)
 
 
 if __name__ == "__main__":
