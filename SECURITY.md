@@ -1174,6 +1174,15 @@ shell tools. Vero disables all of that explicitly:
     message or a phishing link on the user's phone; details stay behind the login. Titles and
     bodies are cut to one line of printable characters; links are Vero paths only (`/…`,
     never `//host` or a URL), and the service worker opens same-origin pages only.
+  - The one exception, **check-in previews** (Notifications → "Show the first words of
+    check-ins and reviews", on by default): a daily/weekly review or morning check-in starts
+    with its first ~140 characters. A review has no tools, but its facts can hold an email's
+    sender and subject, so the preview drops links, web and email addresses and phone numbers
+    (nothing to tap or call) and markdown, skips headings, and stays one line. Never for a
+    private task (local-only content doesn't go to push, email or Telegram) and never for an
+    ordinary task, whose output can come from web pages. Off: the plain template again.
+    *Tests:* `test_a_preview_is_first_words_without_links_or_numbers`,
+    `test_check_in_notifications_start_with_their_first_words`.
   - Notifications go only to the user's own channels (their subscribed browsers, an email
     address they confirmed, their paired Telegram account), so sending one is not an action
     on anyone's behalf and needs no approval. Nothing here can send to anyone else.

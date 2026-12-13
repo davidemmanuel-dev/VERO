@@ -230,6 +230,22 @@ export function NotificationSettingsForm() {
         })}
         <p className="text-xs text-zinc-500">A scheduled task or a watcher can choose its own in its panel.</p>
       </fieldset>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={s.previews}
+          disabled={busy}
+          onChange={(e) => void run(async () => void (await notifyApi.save({ previews: e.target.checked })))}
+        />
+        <span>
+          Show the first words of check-ins and reviews
+          <span className="block text-xs text-zinc-500">
+            Links, email addresses and phone numbers are left out. Private tasks never show any. Off: only
+            &quot;The result is ready&quot;.
+          </span>
+        </span>
+      </label>
       <button
         type="button"
         className={btn}

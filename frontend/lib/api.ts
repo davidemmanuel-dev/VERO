@@ -1028,6 +1028,7 @@ export type NotifySettings = {
   call_name: string;
   /** Say what it's about (off: only "something needs you"). */
   call_details: boolean;
+  previews: boolean;
 };
 /** An urgent or important alert, or a missed call, not yet acknowledged. */
 export type NeedsYou = {
@@ -1115,7 +1116,7 @@ export const notifyApi = {
     body: Partial<
       Pick<
         NotifySettings,
-        "channels" | "quiet_start" | "quiet_end" | "timezone" | "calls_enabled" | "call_at_night" | "call_name" | "call_details"
+        "channels" | "quiet_start" | "quiet_end" | "timezone" | "calls_enabled" | "call_at_night" | "call_name" | "call_details" | "previews"
       >
     >,
   ) =>
