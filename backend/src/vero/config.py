@@ -219,6 +219,13 @@ class Settings(BaseSettings):
     alert_failed_logins: int = Field(default=5, ge=0, le=100)
     alert_spend_factor: float = Field(default=3.0, ge=0, le=100)
     alert_spend_min_usd: float = Field(default=1.0, ge=0)
+    # Encrypted backups (services/backup.py). Off until a passphrase is set: a backup is
+    # never written unencrypted. Keep the passphrase outside the data directory, and point
+    # backup_dir at another disk (default <data_dir>/backups). 0 hours: only by hand.
+    backup_key: SecretStr | None = None
+    backup_dir: Path | None = None
+    backup_interval_hours: int = Field(default=24, ge=0, le=24 * 30)
+    backup_keep: int = Field(default=7, ge=1, le=365)
     # Telegram bot (chat with Vero from Telegram). Off unless both are set; the secret
     # (32+ letters, digits, _ or -) is what Telegram sends back on every webhook call.
     telegram_bot_token: SecretStr | None = None
@@ -280,6 +287,13 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    @field_validator("backup_key")
+    @classmethod
+    def _strong_backup_key(cls, v: SecretStr | None) -> SecretStr | None:
+        if v is not None and len(v.get_secret_value()) < 16:
+            raise ValueError("VERO_BACKUP_KEY must be at least 16 characters")
+        return v
+
     @field_validator("fetch_deny_domains", mode="before")
     @classmethod
     def _split_domains(cls, v: Any) -> Any:
@@ -318,6 +332,10 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite:///{(self.data_dir / 'vero.db').resolve().as_posix()}"
+
+    @property
+    def resolved_backup_dir(self) -> Path:
+        return (self.backup_dir or self.data_dir / "backups").resolve()
 
     @property
     def uploads_dir(self) -> Path:

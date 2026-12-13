@@ -55,7 +55,7 @@ from vero.security.csrf import CSRFMiddleware
 from vero.security.headers import SecurityHeadersMiddleware
 from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
-from vero.services import alerts
+from vero.services import alerts, backup
 from vero.services.accounts import issue_setup_token
 from vero.services.audit import audit
 from vero.services.chat import ChatService
@@ -152,6 +152,28 @@ def _spend_alert(notify: NotifyService, settings: Settings) -> Callable[[Session
     return check
 
 
+def _backup_report(db: Database, notify: NotifyService) -> Callable[[str, dict[str, object]], None]:
+    """Scheduled backups: audit each one; tell the owner and admins when one fails."""
+
+    def report(action: str, detail: dict[str, object]) -> None:
+        with db.session() as s:
+            audit(s, None, action, **detail)
+            if action == "backup.failed":
+                for uid in alerts.admin_ids(s):
+                    notify.notify(
+                        s,
+                        uid,
+                        "security",
+                        "Scheduled backup failed",
+                        "Vero couldn't write tonight's encrypted backup. The server log has the "
+                        "details; run `vero backup` to try again.",
+                        link="/?panel=settings",
+                    )
+            s.commit()
+
+    return report
+
+
 def create_app(
     settings: Settings | None = None, registry: ProviderRegistry | None = None
 ) -> FastAPI:
@@ -185,6 +207,9 @@ def create_app(
             if settings.enable_scheduler
             else []
         )
+        if settings.enable_scheduler and settings.backup_key is not None:
+            report = _backup_report(db, app.state.notify)
+            loops.append(asyncio.create_task(backup.loop(settings, report)))
         yield
         for job in loops:
             job.cancel()

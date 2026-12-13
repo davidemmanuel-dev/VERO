@@ -144,6 +144,9 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_CONNECTION_MAX_DAYS` | `180` | How long a connection's access (Google, Notion, Telegram, MCP sign-ins) works before it must be connected again. `0`: no expiry |
 | `VERO_ALERT_FAILED_LOGINS` | `5` | Failed sign-ins (passwords or 2FA codes) in 15 minutes that send a security alert |
 | `VERO_ALERT_SPEND_FACTOR` / `VERO_ALERT_SPEND_MIN_USD` | `3.0` / `1.0` | Alert when today's spend is this many times the 14-day daily average and at least this much |
+| `VERO_BACKUP_KEY` | unset (backups off) | Passphrase (16+ characters) for encrypted backups. Keep a copy outside the server: without it a backup can't be restored |
+| `VERO_BACKUP_DIR` | `<data dir>/backups` | Where backups go. Point it at another disk or a synced folder |
+| `VERO_BACKUP_INTERVAL_HOURS` / `VERO_BACKUP_KEEP` | `24` / `7` | How often the server makes a backup (`0`: only by hand) and how many to keep |
 | `VERO_PRIVATE_MODEL` | first local model | The model new Private chats use, e.g. `ollama:llama3` |
 | `VERO_MAX_TURNS` / `VERO_MAX_BUDGET_USD` | `8` / `0.50` | Caps on every Claude agent run |
 | `VERO_DEEP_MAX_BUDGET_USD` | `1.00` | Cost cap for a turn in Deep mode |
@@ -385,6 +388,26 @@ and subscribes it; on a phone, add Vero to the home screen first (iOS needs that
 Push works only over https (or on localhost). Email needs `VERO_SMTP_*`; the address is used
 only after the person types the 6-digit code sent to it. Telegram uses the paired account.
 A task or watcher can pick its own channel in its panel ("Notify: …").
+
+### Backups
+
+Set `VERO_BACKUP_KEY` and the server writes an encrypted backup of the database and the data
+folder (uploads, workspace, skills, settings, and `secret.key` if the key lives there) every
+`VERO_BACKUP_INTERVAL_HOURS`, keeps the newest `VERO_BACKUP_KEEP`, and alerts the owner if
+one fails. Nothing is written unencrypted: with no key, backups are off. The built-in SQLite
+database only; with PostgreSQL use `pg_dump` for the database.
+
+```bash
+vero backup --out /mnt/offsite --keep 14   # one now (VERO_BACKUP_KEY from the environment)
+vero verify /mnt/offsite/vero-backup-20261213-020000.vbak   # decrypt and check, write nothing
+vero restore /mnt/offsite/vero-backup-20261213-020000.vbak --to /srv/vero-data-restored
+```
+
+`restore` writes only into a new or empty folder, checks the database, and removes what it
+wrote if anything fails. Then point `VERO_DATA_DIR` at that folder and keep the same
+`VERO_SECRET_KEY` (if you set it yourself rather than letting Vero store it in the data folder).
+The passphrase is read from the environment only, never from an argument. In Docker:
+`docker compose exec api vero backup`.
 
 ### Notes and files
 
