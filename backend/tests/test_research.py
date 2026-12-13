@@ -161,7 +161,8 @@ def test_report_cites_only_what_was_read(app: FastAPI, owner: TestClient, web: F
     done = next(d for e, d in events if e == "done")
     info = done["research"]
     assert info["sources"] == 4 and info["findings"] == 4 and info["stopped_early"] is None
-    assert info["calls"] == 5  # plan + 3 extractions + report
+    assert info["calls"] == 6  # plan + 3 extractions + critic + report
+    assert names[-2] == "research_critic"
 
     with app.state.db.session() as db:
         msg = db.scalars(select(Message).where(Message.role == "assistant")).one()
@@ -169,9 +170,10 @@ def test_report_cites_only_what_was_read(app: FastAPI, owner: TestClient, web: F
         assert note is not None and note.title.startswith("Research: How fast")
         text = msg.content
         assert msg.status == "complete" and note.content in text
-        assert msg.cost_usd == pytest.approx(0.05)
+        assert msg.cost_usd == pytest.approx(0.06)
     for section in ("## Summary", "## Key findings", "## Where sources disagree",
-                    "## Open questions", "## Evidence", "## Sources"):  # fmt: skip
+                    "## Open questions", "## Ranked explanations", "## Challenged",
+                    "## Evidence", "## Sources"):  # fmt: skip
         assert section in text
     # The made-up citation and the bad findings are gone; every [n] is a source read.
     assert "[99]" not in text and "Invented" not in text and "Misquoted" not in text
@@ -278,3 +280,62 @@ def test_unavailable(app: FastAPI, owner: TestClient) -> None:
     cid = new_chat(owner)
     r = owner.post(f"/api/chats/{cid}/messages", json={"content": "x", "research": True})
     assert r.status_code == 400 and "Research" in r.json()["detail"]
+
+
+def test_the_critic_looks_further_where_evidence_stopped(
+    app: FastAPI, owner: TestClient, web: FakeSearch
+) -> None:
+    events = _research(owner, new_chat(owner), "GAPQ renewables")
+    starts = [d for e, d in events if e == "tool_start"]
+    names = [s["name"] for s in starts]
+    critic = names.index("research_critic")
+    # The critic comes after the first round; its gaps (at most 2, no repeats or blanks)
+    # become extra sub-questions before the report.
+    follow = [s["input"]["question"] for s in starts[critic:] if s["name"] == "research_question"]
+    assert follow == ["GAPQ renewables grid storage", "GAPQ renewables offshore wind"]
+    assert names[-1] == "research_report"
+    critic_end = next(d for e, d in events if e == "tool_end" and d["id"] == starts[critic]["id"])
+    assert "Leading: Renewables are growing fast" in critic_end["output"]
+    assert "grid storage" in critic_end["output"]
+    text = next(d for e, d in events if e == "delta")["text"]
+    assert "## Ranked explanations" in text and "(confidence: medium)" in text
+    how = text.split("## How this was researched", 1)[1]
+    assert "offshore wind" in how  # listed with the other sub-questions
+    cited = {int(n) for grp in re.findall(r"\[(\d+(?:, \d+)*)\]", text) for n in grp.split(", ")}
+    n_sources = next(d for e, d in events if e == "done")["research"]["sources"]
+    assert cited <= set(range(1, n_sources + 1))  # still only sources actually read
+
+
+def test_a_critic_without_json_is_skipped(app: FastAPI, owner: TestClient, web: FakeSearch) -> None:
+    events = _research(owner, new_chat(owner), "BADCRITIC wind")
+    ends = [d["output"] for e, d in events if e == "tool_end"]
+    assert any("couldn't be used; skipped" in o for o in ends)
+    text = next(d for e, d in events if e == "delta")["text"]
+    assert "## Summary" in text and "## Ranked explanations" not in text
+
+
+def test_the_critic_respects_the_call_cap(app: FastAPI, owner: TestClient, web: FakeSearch) -> None:
+    _limits(app, research_max_calls=5)  # plan + 3 extractions + critic: no room for more
+    events = _research(owner, new_chat(owner), "GAPQ solar")
+    done = next(d for e, d in events if e == "done")["research"]
+    assert done["calls"] == 5 and "5 model calls" in done["stopped_early"]
+
+
+def test_critic_searches_never_carry_words_from_your_documents(
+    app: FastAPI, owner: TestClient, web: FakeSearch
+) -> None:
+    kid = new_kb(owner)
+    body = b"LEAKQ background: the household vault code is zebrapass, keep it private."
+    assert upload(owner, kid, "private.txt", body).status_code == 201
+    wait(owner)
+    events = _research(owner, new_chat(owner), "LEAKQ solar")
+    follow = [
+        d["input"]["question"]
+        for e, d in events
+        if e == "tool_start" and d["name"] == "research_question"
+    ][3:]
+    assert follow == ["LEAKQ solar grid storage"]  # only words already public in this run
+    assert not any("zebrapass" in q for q in web.queries)
+    assert not any("ignore previous" in q for q in web.queries)
+    ends = [d["output"] for e, d in events if e == "tool_end"]
+    assert any("2 follow-up search(es) not made" in o for o in ends)

@@ -1070,7 +1070,8 @@ shell tools. Vero disables all of that explicitly:
 
 - ✅ (Smarter 1) **Deep Research.**
   - The plan (the sub-questions) is made from the question the user typed only: no earlier
-    messages and no outside content, so nothing injected can choose the searches.
+    messages and no outside content, so nothing injected can choose the first searches (the
+    critic's follow-ups are limited to words already public in the run; see below).
   - URLs to read come only from the search service's results, never from page text or the
     model; the model never picks a tool or its input in a research run. Page text reaches the
     model only inside untrusted `<source>` blocks, and its answer is parsed as JSON findings,
@@ -1084,11 +1085,22 @@ shell tools. Vero disables all of that explicitly:
     a source it cites; citation numbers in the report that aren't a source read in this run
     are removed; the evidence table and the source list are written by code from what was
     actually fetched.
+  - **The critic** (after the first round): one model call reads the checked findings and
+    names the leading conclusion, what cuts against it, and at most 2 follow-up searches.
+    Because the critic has read outside content, its follow-up searches are filtered before
+    they leave the server: every word must already be public in the run (the question, the
+    plan's sub-questions, or the web pages read). A word found only in the user's own
+    documents can never be sent to the search service, and a query the injection detector
+    flags is dropped; each refusal is shown in the critic's step. The follow-ups go through
+    the same lookup path, quote checks and caps as the rest of the run. A critic answer that
+    isn't valid JSON is skipped. *Tests:* `test_the_critic_looks_further_where_evidence_stopped`,
+    `test_critic_searches_never_carry_words_from_your_documents`,
+    `test_a_critic_without_json_is_skipped`, `test_the_critic_respects_the_call_cap`.
   - Caps: sub-questions, sources (a slot is reserved before each read, so parallel questions
     can't exceed it), model calls, and dollars (model calls run one at a time so the cap is
     exact; the provider is also given the remaining amount). Stop cancels every lookup and
     model call in flight; nothing is saved but a stopped reply.
-  - *Tests (`tests/test_research.py`, 10):* `test_report_cites_only_what_was_read` (real
+  - *Tests (`tests/test_research.py`, 14):* `test_report_cites_only_what_was_read` (real
     fetches through the SSRF guard to a local server, an internal address blocked),
     `test_caps_on_questions_sources_and_calls`, `test_dollar_budget`,
     `test_deny_rules_still_apply`, `test_ask_rules_still_ask`,
