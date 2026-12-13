@@ -75,6 +75,10 @@ test("today: waiting on someone, and the news briefing needs web search", async 
   const stamp = Date.now().toString(36);
   const panel = await openToday(page);
 
+  // Unread email in the check-in is a choice, off unless turned on.
+  const morning = panel.getByRole("region", { name: "Morning check-in" });
+  await expect(morning.getByRole("checkbox", { name: /Include unread email/ })).toBeVisible();
+
   const waiting = panel.getByRole("region", { name: "Waiting on" });
   await waiting.getByLabel("Who").fill(`Ada ${stamp}`);
   await waiting.getByLabel("For what").fill("the signed contract");

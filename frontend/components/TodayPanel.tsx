@@ -10,6 +10,7 @@ import {
   api,
   type FollowUp,
   type Goal,
+  type PrefItem,
   type Reviews,
   type ScheduledTask,
   type Suggestion,
@@ -62,10 +63,13 @@ function ago(iso: string | null): string {
 
 function MorningSetting({
   reviews,
+  inbox,
   busy,
   act,
 }: {
   reviews: Reviews | null;
+  /** The "unread email in the check-in" preference (off unless you turn it on). */
+  inbox: PrefItem | null;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
 }) {
@@ -100,6 +104,22 @@ function MorningSetting({
           className={small}
         />
       </div>
+      {inbox && (
+        <label className="flex items-start gap-2 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={inbox.value === true}
+            disabled={busy || !!inbox.locked_by}
+            onChange={(e) => void act(() => api.setPref("review.inbox", e.target.checked))}
+          />
+          <span>
+            <span className="text-zinc-200">Include unread email</span>: who wrote and the subject, from the last day
+            (never the message itself). Needs Gmail connected.
+            {inbox.locked_by && " Set by the owner."}
+          </span>
+        </label>
+      )}
     </section>
   );
 }
@@ -488,6 +508,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
   const [followUps, setFollowUps] = useState<FollowUp[] | null>(null);
   const [briefing, setBriefing] = useState<ScheduledTask | null | undefined>(undefined);
   const [canSearch, setCanSearch] = useState(false);
+  const [inboxPref, setInboxPref] = useState<PrefItem | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -510,6 +531,10 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
         .toolSettings()
         .then((ts) => setCanSearch(ts.tools.some((x) => x.name === "web_search")))
         .catch(() => setCanSearch(false));
+      api
+        .prefs()
+        .then((p) => setInboxPref(p.items.find((x) => x.key === "review.inbox") ?? null))
+        .catch(() => setInboxPref(null));
       setSuggestions(s);
       setGoals(g);
       setKinds(k);
@@ -666,7 +691,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
           )}
         </section>
 
-        {reviews !== null && <MorningSetting key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
+        {reviews !== null && <MorningSetting inbox={inboxPref} key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
 
         {briefing !== undefined && (
           <NewsBriefing

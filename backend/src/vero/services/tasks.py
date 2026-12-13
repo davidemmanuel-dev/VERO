@@ -357,13 +357,16 @@ class TaskRunner:
 
     async def _run(self, task_id: str, trigger: str) -> str | None:
         calendar: list[CalEvent] | None = None
+        inbox: list[str] | None = None
         with self.db.session() as db:
             peek = db.get(ScheduledTask, task_id)
             morning = peek is not None and peek.review == "morning"
             uid, tz = (peek.user_id, peek.timezone) if peek is not None else ("", "UTC")
+            owner = db.get(User, uid) if morning else None
+            want_inbox = bool(owner and self.chat.prefs.value(db, owner, "review.inbox"))
         if morning:  # today's events, read before the run (read-only; None if not connected)
             from vero.services.followups import check_replies
-            from vero.services.reviews import calendar_today
+            from vero.services.reviews import calendar_today, inbox_today
 
             # Has anyone you're waiting on emailed since? (counted, never opened)
             await check_replies(
@@ -380,6 +383,13 @@ class TaskRunner:
                 tz,
                 transport=self.chat.tool_context_overrides.get("google_transport"),
             )
+            if want_inbox:  # opted in: senders and subjects only, never a message body
+                inbox = await inbox_today(
+                    self.db,
+                    self.settings,
+                    uid,
+                    transport=self.chat.tool_context_overrides.get("google_transport"),
+                )
         with self.db.session() as db:
             t = db.get(ScheduledTask, task_id)
             if t is None:
@@ -400,7 +410,7 @@ class TaskRunner:
             if t.review:  # facts from the database; the model only writes, with no tools
                 from vero.services.reviews import build_prompt
 
-                prompt = build_prompt(db, t, datetime.now(UTC), calendar=calendar)
+                prompt = build_prompt(db, t, datetime.now(UTC), calendar=calendar, inbox=inbox)
                 only = []
             else:
                 local = datetime.now(UTC).astimezone(zone(t.timezone))

@@ -146,6 +146,12 @@ REGISTRY: dict[str, Pref] = {
             "On: saved at once (never after Vero read a web page or document).",
         ),
         Pref(
+            "review.inbox", "bool", False, "Unread email in the morning check-in", "Reviews",
+            "Off: the check-in never looks at your inbox. On: it lists who wrote and the "
+            "subject of unread mail from the last day (never the message itself). Subjects "
+            "that read like instructions are left out.",
+        ),
+        Pref(
             "voice.read_aloud", "bool", False, "Read replies aloud", "Voice",
             "Vero speaks its replies as they arrive. Tap the speaker or start talking to "
             "interrupt.",

@@ -96,7 +96,7 @@ class FakeGoogle:
                 "payload": {
                     "mimeType": "text/plain", "body": {"data": body},
                     "headers": [{"name": "From", "value": "stranger@example.com"},
-                                {"name": "Subject", "value": "Hello"}],
+                                {"name": "Subject", "value": self.subject}],
                 },
             })  # fmt: skip
         if path.endswith("/messages/send"):
@@ -114,6 +114,7 @@ class FakeGoogle:
 
     granted = ""
     senders: set[str] | None = None  # who has emailed (None: everyone)
+    subject = "Hello"
     calendar: list[dict[str, Any]] = [{
         "summary": "Dentist", "start": {"dateTime": "2026-12-09T10:00:00Z"},
         "end": {"dateTime": "2026-12-09T11:00:00Z"},
