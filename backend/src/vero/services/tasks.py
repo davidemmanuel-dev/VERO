@@ -48,6 +48,7 @@ from vero.services.schedule import (
 
 if TYPE_CHECKING:
     from vero.notify.service import NotifyService
+    from vero.services.reviews import CalEvent
 
 
 if TYPE_CHECKING:
@@ -355,7 +356,7 @@ class TaskRunner:
             self._running.discard(task_id)
 
     async def _run(self, task_id: str, trigger: str) -> str | None:
-        calendar: list[str] | None = None
+        calendar: list[CalEvent] | None = None
         with self.db.session() as db:
             peek = db.get(ScheduledTask, task_id)
             morning = peek is not None and peek.review == "morning"

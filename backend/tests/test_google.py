@@ -106,13 +106,14 @@ class FakeGoogle:
             self.events.append({"body": json.loads(req.content), "params": dict(req.url.params)})
             return httpx.Response(200, json={"id": "ev1"})
         if path.endswith("/events"):
-            return httpx.Response(200, json={"items": [{
-                "summary": "Dentist", "start": {"dateTime": "2026-12-09T10:00:00Z"},
-                "end": {"dateTime": "2026-12-09T11:00:00Z"},
-            }]})  # fmt: skip
+            return httpx.Response(200, json={"items": self.calendar})
         return httpx.Response(404)
 
     granted = ""
+    calendar: list[dict[str, Any]] = [{
+        "summary": "Dentist", "start": {"dateTime": "2026-12-09T10:00:00Z"},
+        "end": {"dateTime": "2026-12-09T11:00:00Z"},
+    }]  # fmt: skip
 
 
 @pytest.fixture

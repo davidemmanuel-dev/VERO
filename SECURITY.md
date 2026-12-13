@@ -146,6 +146,10 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     read-only events request before the run, by the server, not a tool the model calls.
     Event titles are fenced as data like every other fact; without a connection (or on
     any error) the check-in just leaves the calendar out.
+  - **Meeting prep** links each event to the user's *own* open follow-ups, to-dos and
+    memories that name the people in it (attendees and names in the title). It is a local
+    word match: nothing about the attendees is looked up online, sensitive memories are
+    included only when the check-in runs on the local model, and at most 3 notes per event.
   - **Follow-ups** ("waiting on") are per user and exported; the nudge is only a suggested
     to-do. Vero never messages the other person.
   - The **news briefing** is an ordinary scheduled task with only `web_search` and
@@ -155,8 +159,9 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   - **Trust levels** are a view over the owner-only tool policy: one setting per area sets
     each of its tools. "Go ahead" can't allow a protected tool (the server refuses it);
     those stay "always asks", and only "Never" changes them (to blocked).
-  - *Tests:* `tests/test_chief.py` (12), `tests/test_morning_calendar.py` (2: today's
-    events listed, only GET requests; no calendar, no request), `e2e/today.spec.ts`,
+  - *Tests:* `tests/test_chief.py` (12), `tests/test_morning_calendar.py` (4: today's
+    events listed, only GET requests; no calendar, no request; meeting prep links only
+    related notes, sensitive ones only for the local model; names from attendees/title), `e2e/today.spec.ts`,
     `e2e/trust.spec.ts`.
 
 ### T3. Data leakage between users

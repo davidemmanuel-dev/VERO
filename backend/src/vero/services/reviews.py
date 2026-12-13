@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -198,6 +199,82 @@ def _goal_lines(db: Session, user_id: str, now: datetime, include_private: bool)
     return lines
 
 
+@dataclass
+class CalEvent:
+    """One event on today's calendar: its fact line, and the people it is with (attendees,
+    and names in its title) so the check-in can link the user's own notes to it."""
+
+    line: str
+    names: list[str] = field(default_factory=list)
+
+
+# Capitalised title words that are not names ("Weekly Sync with Ada" is about Ada).
+_STOP = (
+    "the and for with call meeting sync weekly daily monthly review team project standup "
+    "lunch dinner coffee breakfast catch interview demo planning kickoff update chat check "
+    "intro session office hours one about re fw"
+)
+_NOT_NAMES = frozenset(_STOP.split())
+
+
+def _names(ev: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for a in ev.get("attendees") or []:
+        if not isinstance(a, dict) or a.get("self") or a.get("resource"):
+            continue
+        name = str(a.get("displayName") or "").strip()
+        if not name:  # ada.lovelace@example.com → "ada lovelace"
+            name = re.sub(r"[._+-]+", " ", str(a.get("email") or "").split("@")[0]).strip()
+        if name:
+            out.append(name[:60])
+    words = re.findall(r"\b[A-Z][\w'-]{2,}", str(ev.get("summary") or ""))
+    out += [w for w in words if w.lower() not in _NOT_NAMES]
+    return out[:10]
+
+
+def _tokens(names: list[str]) -> set[str]:
+    return {
+        w for n in names for w in re.findall(r"[a-z][a-z-]{2,}", n.lower()) if w not in _NOT_NAMES
+    }
+
+
+def _mentions(text: str, tokens: set[str]) -> bool:
+    return any(w in tokens for w in re.findall(r"[a-z][a-z-]{2,}", text.lower()))
+
+
+PREP_MAX = 3  # linked notes per event
+
+
+def _prep(
+    db: Session, user_id: str, events: list[CalEvent], now: datetime, include_private: bool
+) -> list[list[str]]:
+    """For each event, the user's own open follow-ups, to-dos and memories that mention the
+    people it is with: meeting prep from local data only, nothing is looked up online."""
+    waiting = list(
+        db.scalars(select(FollowUp).where(FollowUp.user_id == user_id, FollowUp.done.is_(False)))
+    )
+    todos = list(db.scalars(select(Todo).where(Todo.user_id == user_id, Todo.done.is_(False))))
+    q = select(Memory).where(Memory.user_id == user_id, Memory.status == "active")
+    if not include_private:
+        q = q.where(Memory.sensitive.is_(False))
+    memories = list(db.scalars(q.order_by(Memory.updated_at.desc()).limit(500)))
+    out: list[list[str]] = []
+    for ev in events:
+        tokens = _tokens(ev.names)
+        found: list[str] = []
+        if tokens:
+            for f in waiting:
+                if _mentions(f.who, tokens):
+                    days = (now - (_aware(f.created_at) or now)).days
+                    found.append(f"waiting on {_clean(f.who, 60)}: {_clean(f.what)} ({days} days)")
+            found += [f"open to-do: {_clean(t.title)}" for t in todos if _mentions(t.title, tokens)]
+            found += [
+                f"you noted: {_clean(m.content)}" for m in memories if _mentions(m.content, tokens)
+            ]
+        out.append([f"  - prep: {x}" for x in found[:PREP_MAX]])
+    return out
+
+
 async def calendar_today(
     database: Any,
     settings: Settings,
@@ -205,7 +282,7 @@ async def calendar_today(
     tz: str,
     now: datetime | None = None,
     transport: Any = None,
-) -> list[str] | None:
+) -> list[CalEvent] | None:
     """Today's events on the user's Google Calendar, as fact lines; None when the calendar
     isn't connected or can't be read (the check-in then just leaves it out). Read-only."""
     from vero.integrations.google import CALENDAR, Google
@@ -226,8 +303,10 @@ async def calendar_today(
     except Exception as exc:  # not connected, no calendar scope, offline
         log.info("morning check-in without the calendar: %s", type(exc).__name__)
         return None
-    lines = []
+    lines: list[CalEvent] = []
     for ev in got.get("items") or []:
+        if not isinstance(ev, dict):
+            continue
         start_v = (ev.get("start") or {}).get("dateTime")
         end_v = (ev.get("end") or {}).get("dateTime")
         if start_v:
@@ -240,7 +319,8 @@ async def calendar_today(
         else:
             when = "all day"
         where = f" @ {_clean(str(ev['location']), 80)}" if ev.get("location") else ""
-        lines.append(f"- {when}: {_clean(str(ev.get('summary') or '(no title)'))}{where}")
+        line = f"- {when}: {_clean(str(ev.get('summary') or '(no title)'))}{where}"
+        lines.append(CalEvent(line, _names(ev)))
     return lines
 
 
@@ -251,7 +331,7 @@ def gather_morning(
     tz: str,
     *,
     include_private: bool = False,
-    calendar: list[str] | None = None,
+    calendar: list[CalEvent] | None = None,
 ) -> str:
     """The morning check-in's facts: today's reminders, what's overdue, open to-dos, goals,
     what's waiting, and the suggestions inbox."""
@@ -278,7 +358,11 @@ def gather_morning(
     lines = [f"Today is {local:%A %d %B %Y}."]
     if calendar is not None:
         lines.append(f"Calendar events today: {len(calendar)}")
-        lines += calendar
+        for ev, prep in zip(
+            calendar, _prep(db, user_id, calendar, now, include_private), strict=True
+        ):
+            lines.append(ev.line)
+            lines += prep
     lines.append(f"Reminders due today: {len(today)}")
     lines += today[:LIST_MAX]
     lines.append(f"Overdue: {len(overdue)}")
@@ -315,7 +399,7 @@ def gather_morning(
 
 
 def _morning_prompt(
-    db: Session, t: ScheduledTask, now: datetime, calendar: list[str] | None = None
+    db: Session, t: ScheduledTask, now: datetime, calendar: list[CalEvent] | None = None
 ) -> str:
     facts = gather_morning(
         db, t.user_id, now, t.timezone, include_private=t.private, calendar=calendar
@@ -323,7 +407,8 @@ def _morning_prompt(
     return (
         "Write the user's morning check-in. Use these headings: Today, Goals, Waiting for you, "
         "Waiting on others, Suggestions. Under Today, start with the day's calendar events "
-        "(times and titles, with anything to prepare), if any are listed. "
+        "(times and titles), if any are listed; lines marked prep: under an event are the "
+        "user's own notes about the people in it, so mention what to bring up or prepare. "
         "Then pick at most 3 things that matter most "
         "today from the facts (reminders due today and overdue items first). Under Waiting on "
         "others, name anything waiting long enough to chase. Under Goals, one short nudge for "
@@ -337,7 +422,7 @@ def _morning_prompt(
 
 
 def build_prompt(
-    db: Session, t: ScheduledTask, now: datetime, *, calendar: list[str] | None = None
+    db: Session, t: ScheduledTask, now: datetime, *, calendar: list[CalEvent] | None = None
 ) -> str:
     """`calendar`: today's events for a morning check-in (see calendar_today)."""
     kind = t.review or "daily"
