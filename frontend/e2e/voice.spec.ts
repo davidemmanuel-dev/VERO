@@ -88,3 +88,37 @@ test("voice: the app shortcut opens the call screen and waits for a tap to start
   await call.getByRole("button", { name: "Cancel" }).click();
   await expect(call).toHaveCount(0);
 });
+
+test("voice: Hey Vero listens on the device, wakes into a call, and goes back to listening", async ({ page }) => {
+  // The e2e server has a test-only wake model that always scores high, so the fake
+  // microphone "says" the wake word; the fake speech service then confirms "Vero" was heard.
+  await signIn(page, "owner");
+  await newChat(page);
+  const wake = page.getByRole("button", { name: "Hey Vero" });
+  await expect(wake).toHaveAttribute("aria-pressed", "false");
+  // Until the wake word is heard, no audio leaves the device: the only upload before the
+  // call is the short confirmation clip, sent as "partial" (never kept).
+  const uploads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/api/voice/transcribe")) uploads.push(r.url());
+  });
+  await wake.click();
+  await expect(wake).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("wake-pill")).toContainText("Listening for “Hey Vero”", { timeout: 15_000 });
+
+  // No tap: the call opens by itself and goes straight to listening.
+  const call = page.getByRole("dialog", { name: "Call with Vero" });
+  await expect(call).toBeVisible({ timeout: 30_000 });
+  expect(uploads).toHaveLength(1); // the confirmation clip, nothing before it
+  await expect(call.getByRole("button", { name: "Start call" })).toHaveCount(0);
+  expect(uploads[0]).toContain("partial=true");
+  expect(uploads[0]).not.toContain("conversation_id");
+  await expect(call.getByTestId("call-reply")).toContainText(`Echo: ${HEARD}`, { timeout: 30_000 });
+
+  await call.getByRole("button", { name: "End call" }).click();
+  await expect(call).toHaveCount(0);
+  await expect(page.getByTestId("wake-pill")).toBeVisible({ timeout: 15_000 }); // waiting again
+  await page.getByTestId("wake-pill").getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByTestId("wake-pill")).toHaveCount(0);
+  await expect(wake).toHaveAttribute("aria-pressed", "false");
+});

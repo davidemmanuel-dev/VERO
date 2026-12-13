@@ -27,7 +27,16 @@ type Props = {
   onTranscript: (text: string) => void;
   onInterrupt: () => void;
   onEnd: () => void;
+  /** Hang up by itself after this many quiet seconds (a call "Hey Vero" started). */
+  idleEnd?: number;
 };
+
+/** "Bye Vero", "that's all", "thanks, goodbye": hang up instead of sending it. */
+export function isGoodbye(text: string): boolean {
+  const t = text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!t || t.split(" ").length > 6) return false;
+  return /^(ok(ay)? |thanks? (you )?|thank you )?(bye|goodbye|bye bye|that'?s all|that is all|that'?s it|end (the )?call|hang up)( vero| for now| then)*$/.test(t);
+}
 
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -50,7 +59,7 @@ export default function CallScreen(p: Props) {
     conversationId: p.conversationId,
     speaking: p.speaking,
     interruptible: p.speaking || p.busy,
-    onTranscript: p.onTranscript,
+    onTranscript: (t) => (isGoodbye(t) ? endRef.current?.click() : p.onTranscript(t)),
     onInterrupt: p.onInterrupt,
     onError: setError,
   });
@@ -83,6 +92,22 @@ export default function CallScreen(p: Props) {
     p.onInterrupt();
     p.onEnd();
   }, [close, p]);
+
+  // A call "Hey Vero" started ends by itself after a quiet spell (nobody talking, nothing
+  // being written or spoken), so the microphone goes back to waiting for the wake word.
+  const active = voice.recording || voice.transcribing || p.speaking || p.busy;
+  const lastActive = useRef(0);
+  useEffect(() => {
+    lastActive.current = Date.now();
+  }, [active, p.started, muted]);
+  useEffect(() => {
+    if (!p.idleEnd || !p.started) return;
+    const limit = p.idleEnd * 1000;
+    const t = window.setInterval(() => {
+      if (!active && Date.now() - lastActive.current > limit) end();
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [p.idleEnd, p.started, active, end]);
 
   // Keep the screen on during the call (where the browser allows it).
   useEffect(() => {

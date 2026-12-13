@@ -12,7 +12,7 @@ from collections import defaultdict, deque
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -57,6 +57,23 @@ class VoiceStatus(BaseModel):
     max_seconds: int
     keep_recordings: bool
     read_aloud: bool
+    wake: bool = False  # a "Hey Vero" model is installed (and speech to text is on)
+
+
+WAKE_MAX_BYTES = 5 * 1024 * 1024
+
+
+def wake_model(request: Request) -> bytes | None:
+    """The operator's "Hey Vero" model, if it looks like one: an ONNX file (a protobuf that
+    starts with its IR version) of at most 5 MB. Read fresh, so replacing it needs no restart."""
+    path = request.app.state.settings.wake_model_path
+    try:
+        if not path.is_file() or not 100 <= path.stat().st_size <= WAKE_MAX_BYTES:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return data if data[:1] == b"\x08" else None
 
 
 class TranscriptOut(BaseModel):
@@ -80,6 +97,20 @@ def status(
         max_seconds=request.app.state.settings.voice_max_seconds,
         keep_recordings=bool(prefs.value(db, user, "voice.keep_recordings")),
         read_aloud=bool(prefs.value(db, user, "voice.read_aloud")),
+        wake=v.stt is not None and wake_model(request) is not None,
+    )
+
+
+@router.get("/wake-model")
+def get_wake_model(request: Request, user: User = Depends(current_user)) -> Response:
+    """The "Hey Vero" model for the browser's on-device detector. Signed-in users only."""
+    data = wake_model(request) if request.app.state.voice.stt is not None else None
+    if data is None:
+        raise HTTPException(404, "No wake word model is installed")
+    return Response(
+        data,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
     )
 
 

@@ -247,3 +247,36 @@ async def test_the_prompt_reaches_the_speech_service() -> None:
     stt = OpenAISTT("https://stt.example/v1", "whisper-1", "k", httpx.MockTransport(handler))
     assert await stt.transcribe(b"RIFF", "wav", "en", "Adaeze, Apollo") == "ok"
     assert b'name="prompt"' in seen[-1] and b"Adaeze, Apollo" in seen[-1]
+
+
+# -- "Hey Vero" -----------------------------------------------------------------------------------
+FIXTURES = __import__("pathlib").Path(__file__).parents[2] / "frontend" / "e2e" / "fixtures"
+
+
+def test_the_wake_model_is_served_only_when_installed(
+    app: FastAPI, owner: TestClient, voice: Voice, tmp_path: Any
+) -> None:
+    settings = app.state.settings
+    path = tmp_path / "hey_vero.onnx"
+    app.state.settings = settings.model_copy(update={"voice_wake_model": path})
+    assert owner.get("/api/voice").json()["wake"] is False
+    assert owner.get("/api/voice/wake-model").status_code == 404
+
+    path.write_bytes((FIXTURES / "wake-never.onnx").read_bytes())
+    assert owner.get("/api/voice").json()["wake"] is True
+    r = owner.get("/api/voice/wake-model")
+    assert r.status_code == 200 and r.content == path.read_bytes()
+    assert r.headers["content-type"] == "application/octet-stream"
+    assert "private" in r.headers["cache-control"]
+    assert TestClient(app).get("/api/voice/wake-model").status_code == 401  # signed in only
+
+    # Not an ONNX file, or too big: treated as not installed.
+    path.write_bytes(b"<html>" + b"x" * 500)
+    assert owner.get("/api/voice/wake-model").status_code == 404
+    path.write_bytes(b"\x08" + b"x" * (5 * 1024 * 1024))
+    assert owner.get("/api/voice").json()["wake"] is False
+    # No speech to text: no wake word either (the call couldn't hear you).
+    path.write_bytes((FIXTURES / "wake-never.onnx").read_bytes())
+    app.state.voice = build_voice(settings)
+    assert owner.get("/api/voice").json()["wake"] is False
+    assert owner.get("/api/voice/wake-model").status_code == 404

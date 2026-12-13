@@ -955,7 +955,7 @@ export type TurnTarget =
   | { kind: "retry"; messageId: number };
 
 /** POST a message and parse the text/event-stream reply incrementally. */
-export type VoiceStatus = { stt: boolean; tts: "off" | "browser" | "server"; max_seconds: number; keep_recordings: boolean; read_aloud: boolean };
+export type VoiceStatus = { stt: boolean; tts: "off" | "browser" | "server"; max_seconds: number; keep_recordings: boolean; read_aloud: boolean; wake?: boolean };
 
 export type ResearchStatus = { available: boolean; web: boolean; max_questions: number; max_sources: number; max_budget_usd: number };
 export const researchApi = {

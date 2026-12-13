@@ -688,11 +688,29 @@ shell tools. Vero disables all of that explicitly:
     `test_pdfs_go_to_the_model_as_documents`, `test_claude_receives_document_and_image_blocks`.
 
 - ✅ (Interaction 1) **Voice.**
-  - The microphone opens only when the user presses the mic button or turns hands-free on,
+  - The microphone opens only when the user presses the mic button, turns hands-free on, or
+    turns on **Hey Vero** (below),
     and is closed (tracks stopped) when push-to-talk ends or hands-free is turned off. The
     app's Permissions-Policy allows the microphone for Vero's own origin only
     (`microphone=(self)`), never for frames (artifacts can't ask for it).
-  - **Call Vero** (a full-screen hands-free call, from the chat's Call button or the app
+  - **Hey Vero** (wake word): off until the user taps it, on that browser tab only (kept in
+    sessionStorage, so a reload keeps it and a new session doesn't). While on, a "Listening
+    for Hey Vero" pill is always shown with a Stop button. Detection runs **in the browser**:
+    openWakeWord's melspectrogram and embedding models (served from Vero's origin, with
+    pinned hashes in `public/wake/NOTICE.txt`) and the operator's wake model, in
+    onnxruntime-web's WebAssembly (also served from Vero's origin; never a CDN). No audio
+    leaves the device until the model fires. Then only the last 2 seconds are sent, as a
+    `partial` transcription (never kept, not tied to a chat), to confirm "Vero" was said; the
+    e2e test asserts that this is the only upload before the call. It never wakes while
+    Vero is speaking. It stops when the tab is hidden, in Private chats, and while a call is
+    open. A false wake only opens a call, which hangs up after 20 quiet seconds or "bye
+    Vero"; approvals are never given by voice.
+    The CSP gains `'wasm-unsafe-eval'`, which allows compiling WebAssembly, not JavaScript
+    `eval`. The wake model is served only to signed-in users, and only if it looks like ONNX
+    (at most 5 MB). *Tests:* `test_the_wake_model_is_served_only_when_installed`;
+    e2e "Hey Vero listens on the device…". The browser pipeline was checked against
+    openWakeWord's Python implementation on the same audio (scores within 0.03%).
+ from the chat's Call button or the app
     icon's "Call Vero" shortcut): the shortcut link `/?call=1` only opens the screen; the
     microphone waits for a tap on **Start call**, so a link can never open it by itself. Mute
     and End call close the microphone at once; the screen's wake lock is released on end. It
