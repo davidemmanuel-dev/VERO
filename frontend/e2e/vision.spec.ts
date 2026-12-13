@@ -33,6 +33,13 @@ test("vision: a pasted screenshot is attached, scaled down and seen by the model
   await expect(reply).toContainText(/\[images: pasted-\d{8}-\d{6}\.png\]/);
   const img = page.locator('article[data-role="user"]').last().getByRole("img");
   await expect(img).toBeVisible();
+  // Visible is not loaded: naturalWidth is 0 until the image has decoded, so wait for that first.
+  await expect
+    .poll(() => img.evaluate((el) => {
+      const i = el as HTMLImageElement;
+      return i.complete && i.naturalWidth > 0;
+    }), { timeout: 10_000 })
+    .toBe(true);
   const width = await img.evaluate((el) => (el as HTMLImageElement).naturalWidth);
   expect(width).toBe(2576);
 });
