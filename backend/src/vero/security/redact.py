@@ -7,6 +7,7 @@ import re
 
 _PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"),  # sk-..., sk-ant-..., sk-proj-...
+    re.compile(r"\bsk_[A-Za-z0-9]{32,}"),  # ElevenLabs API key
     re.compile(r"\b(?:ghp|gho|ghs|ghu|github_pat)_[A-Za-z0-9_]{20,}"),
     re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),  # Slack
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),  # AWS access key id

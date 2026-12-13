@@ -203,10 +203,12 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_OBSIDIAN_VAULTS` | – | Obsidian vaults on this server the owner may sync: `name=/path/to/vault,other=/path`. Only the owner sees them |
 | `VERO_TELEGRAM_BOT_TOKEN` / `VERO_TELEGRAM_WEBHOOK_SECRET` | – | Your Telegram bot (from @BotFather) and a random secret of 32+ letters, digits, `_` or `-` that Telegram sends with every update. Off unless both are set |
 | `VERO_TELEGRAM_BOT_USERNAME` | – | The bot's username, for the "Open in Telegram" pairing link |
-| `VERO_VOICE_STT` | `off` | Speech to text: `openai` (any OpenAI-compatible `/audio/transcriptions`) or `off`. The mic button appears only when this is set |
+| `VERO_VOICE_STT` | `off` | Speech to text: `openai` (any OpenAI-compatible `/audio/transcriptions`), `elevenlabs` (Scribe) or `off`. The mic button appears only when this is set |
 | `VERO_VOICE_STT_URL` / `VERO_VOICE_STT_MODEL` / `VERO_VOICE_STT_API_KEY` | OpenAI / `whisper-1` / – | e.g. `http://localhost:8000/v1` and `Systran/faster-whisper-small` for a local Speaches server |
-| `VERO_VOICE_TTS` | `browser` | Reading replies aloud: `browser` (on-device voices only), `openai` (any `/audio/speech`), or `off` |
+| `VERO_VOICE_TTS` | `browser` | Reading replies aloud: `browser` (on-device voices only), `openai` (any `/audio/speech`), `elevenlabs` (a voice from your ElevenLabs library), or `off` |
 | `VERO_VOICE_TTS_URL` / `VERO_VOICE_TTS_MODEL` / `VERO_VOICE_TTS_VOICE` / `VERO_VOICE_TTS_API_KEY` | OpenAI / `tts-1` / `alloy` / – | e.g. Kokoro-FastAPI: `http://localhost:8880/v1`, `kokoro`, `af_bella` |
+| `VERO_ELEVENLABS_API_KEY` / `VERO_ELEVENLABS_VOICE_ID` | – | For `VERO_VOICE_STT=elevenlabs` (Scribe) and/or `VERO_VOICE_TTS=elevenlabs`. The voice ID comes from ElevenLabs → Voices → Copy voice ID; without one, replies use on-device voices. Your names go to Scribe as keyterms (ElevenLabs adds 20% to that request's price; turn off in Settings → Voice → Help it hear your names) |
+| `VERO_ELEVENLABS_STT_MODEL` / `VERO_ELEVENLABS_TTS_MODEL` / `VERO_ELEVENLABS_URL` | `scribe_v2` / `eleven_flash_v2_5` / `https://api.elevenlabs.io` | Models, and the API host (ElevenLabs' US or EU residency host if you use one) |
 | `VERO_VOICE_MAX_SECONDS` | `120` | Longest single recording |
 | `VERO_VOICE_WAKE_MODEL` | `<data_dir>/hey_vero.onnx` | Your trained "Hey Vero" model (openWakeWord `.onnx`, at most 5 MB). No file: no Hey Vero button. See [docs/hey-vero.md](docs/hey-vero.md) |
 | `VERO_MONTHLY_BUDGET_USD` | `0` (off) | Model budget per calendar month (UTC) for the whole server, in dollars. `VERO_BUDGET_WARN_PERCENT` (80): the owner and admins are notified. `VERO_BUDGET_ACTION`: `stop` (default, no model calls until the 1st) or `downgrade` (the cheapest model of the same provider) |

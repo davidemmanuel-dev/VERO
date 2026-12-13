@@ -13,12 +13,24 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from tests.conftest import login, make_user
 from tests.test_knowledge import new_chat
 from vero.models import VoiceClip
-from vero.voice import FakeSTT, FakeTTS, OpenAISTT, OpenAITTS, Voice, VoiceError, build_voice
+from vero.security.redact import redact
+from vero.voice import (
+    ElevenLabsSTT,
+    ElevenLabsTTS,
+    FakeSTT,
+    FakeTTS,
+    OpenAISTT,
+    OpenAITTS,
+    Voice,
+    VoiceError,
+    build_voice,
+)
 
 
 def _wav(seconds: float = 0.5, rate: int = 16_000) -> bytes:
@@ -195,6 +207,84 @@ async def test_openai_compatible_requests_and_no_key_in_errors() -> None:
     with pytest.raises(VoiceError) as err:
         await stt_down.transcribe(b"RIFF", "wav", None)
     assert "sk-secret" not in str(err.value)
+
+
+EL_KEY = "sk_" + "0f" * 24  # the shape of an ElevenLabs key (fake)
+
+
+async def test_elevenlabs_requests_and_no_key_in_errors() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        if req.url.path == "/v1/speech-to-text":
+            return httpx.Response(200, json={"language_code": "eng", "text": " Hey Vero "})
+        if json.loads(req.content)["text"] == "fail":
+            return httpx.Response(401, text=f"invalid api key {EL_KEY}")
+        return httpx.Response(200, content=b"ID3mp3data")
+
+    t = httpx.MockTransport(handler)
+    stt = ElevenLabsSTT("https://el.local/", "scribe_v2", EL_KEY, transport=t)
+    hint = "Adaeze, Project Apollo, Lekki, {bad}, " + "x" * 60 + ", one two three four five six"
+    assert await stt.transcribe(b"RIFF", "wav", "en", hint) == "Hey Vero"
+    req = seen[-1]
+    assert str(req.url) == "https://el.local/v1/speech-to-text"
+    assert req.headers["xi-api-key"] == EL_KEY and "authorization" not in req.headers
+    body = req.content
+    assert b'name="model_id"' in body and b"scribe_v2" in body
+    assert b'name="file"; filename="speech.wav"' in body
+    assert b'name="language_code"' in body
+    # Each name is its own keyterm; unusable ones (too long, too many words) are left out.
+    assert body.count(b'name="keyterms"') == 4
+    for term in (b"Adaeze", b"Project Apollo", b"Lekki", b"\r\n\r\nbad\r\n"):
+        assert term in body
+    assert b"x" * 60 not in body and b"six" not in body
+    # No names: no keyterms (they cost extra).
+    await stt.transcribe(b"RIFF", "wav", None, None)
+    assert b"keyterms" not in seen[-1].content and b"language_code" not in seen[-1].content
+
+    tts = ElevenLabsTTS("https://el.local", "eleven_flash_v2_5", "voice/../x", EL_KEY, transport=t)
+    audio = b"".join([c async for c in tts.speak("hello")])
+    req = seen[-1]
+    assert audio == b"ID3mp3data" and tts.media_type == "audio/mpeg"
+    # The voice ID can't change the path.
+    assert req.url.raw_path.split(b"?")[0] == b"/v1/text-to-speech/voice%2F..%2Fx/stream"
+    assert req.url.params["output_format"] == "mp3_44100_128"
+    assert json.loads(req.content) == {"text": "hello", "model_id": "eleven_flash_v2_5"}
+    with pytest.raises(VoiceError) as err:
+        _ = [c async for c in tts.speak("fail")]
+    assert EL_KEY not in str(err.value) and "401" in str(err.value)
+    assert redact(f"key={EL_KEY}").count(EL_KEY) == 0 and redact(EL_KEY) == "[REDACTED]"
+
+
+def test_elevenlabs_settings(app: FastAPI) -> None:
+    base = app.state.settings
+    secret = SecretStr(EL_KEY)
+    v = build_voice(
+        base.model_copy(
+            update={
+                "voice_stt": "elevenlabs",
+                "voice_tts": "elevenlabs",
+                "elevenlabs_api_key": secret,
+                "elevenlabs_voice_id": "JBFqnCBsd6RMkjVDRZzb",
+            }
+        )
+    )
+    assert isinstance(v.stt, ElevenLabsSTT) and v.stt.model == "scribe_v2"
+    assert isinstance(v.tts, ElevenLabsTTS) and v.tts_mode == "server"
+    assert v.tts.model == "eleven_flash_v2_5" and v.tts.url == "https://api.elevenlabs.io"
+    # The key may also come from the voice settings' own key.
+    v = build_voice(
+        base.model_copy(update={"voice_stt": "elevenlabs", "voice_stt_api_key": secret})
+    )
+    assert isinstance(v.stt, ElevenLabsSTT) and v.stt.api_key == EL_KEY
+    # Missing pieces don't stop Vero from starting: voice input off, on-device voices instead.
+    v = build_voice(base.model_copy(update={"voice_stt": "elevenlabs", "voice_tts": "elevenlabs"}))
+    assert v.stt is None and v.tts is None and v.tts_mode == "browser"
+    v = build_voice(
+        base.model_copy(update={"voice_tts": "elevenlabs", "elevenlabs_api_key": secret})
+    )
+    assert v.tts is None and v.tts_mode == "browser"  # no voice ID yet
 
 
 # -- your own words ---------------------------------------------------------------------------

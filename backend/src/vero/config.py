@@ -172,15 +172,22 @@ class Settings(BaseSettings):
     # local faster-whisper / Speaches server). Text to speech: "browser" uses only voices that
     # run on the device; "openai" any /audio/speech endpoint (OpenAI, Kokoro-FastAPI,
     # Speaches/Piper). "fake" is for tests and needs enable_fake_provider.
-    voice_stt: Literal["off", "openai", "fake"] = "off"
+    voice_stt: Literal["off", "openai", "elevenlabs", "fake"] = "off"
     voice_stt_url: str = "https://api.openai.com/v1"
     voice_stt_model: str = "whisper-1"
     voice_stt_api_key: SecretStr | None = None
-    voice_tts: Literal["off", "browser", "openai", "fake"] = "browser"
+    voice_tts: Literal["off", "browser", "openai", "elevenlabs", "fake"] = "browser"
     voice_tts_url: str = "https://api.openai.com/v1"
     voice_tts_model: str = "tts-1"
     voice_tts_voice: str = "alloy"
     voice_tts_api_key: SecretStr | None = None
+    # ElevenLabs (VERO_VOICE_STT=elevenlabs and/or VERO_VOICE_TTS=elevenlabs): one key for
+    # both. Scribe hears you; a voice from your ElevenLabs library (its voice ID) speaks.
+    elevenlabs_api_key: SecretStr | None = None
+    elevenlabs_url: str = "https://api.elevenlabs.io"  # or the US / EU residency host
+    elevenlabs_stt_model: str = "scribe_v2"
+    elevenlabs_tts_model: str = "eleven_flash_v2_5"  # lowest latency, multilingual
+    elevenlabs_voice_id: str = ""
     voice_max_seconds: int = Field(default=120, ge=5, le=600)
     # "Hey Vero": your trained openWakeWord model (.onnx). Unset: <data_dir>/hey_vero.onnx if
     # it exists. Detection runs in the browser; this file is only sent to signed-in users.

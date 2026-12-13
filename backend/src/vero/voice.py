@@ -4,7 +4,9 @@ Providers (chosen by the operator, see config.py):
   stt  openai  any OpenAI-compatible POST {url}/audio/transcriptions (OpenAI, Groq, or a
                local faster-whisper / Speaches server: nothing leaves the house)
        fake    tests only
+       elevenlabs  ElevenLabs Scribe (POST /v1/speech-to-text); your names go as keyterms
   tts  openai  any POST {url}/audio/speech (OpenAI, Kokoro-FastAPI, Speaches/Piper)
+       elevenlabs  ElevenLabs (POST /v1/text-to-speech/{voice_id}/stream), a voice you pick
        browser the web app speaks with on-device voices only (no server involved)
        fake    tests only
 
@@ -16,17 +18,22 @@ user turned on "Keep voice recordings" (api/voice.py).
 from __future__ import annotations
 
 import io
+import logging
 import math
 import struct
 import wave
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol
+from urllib.parse import quote
 
 import httpx
+from pydantic import SecretStr
 
 from vero.config import Settings
 from vero.security.redact import redact
+
+log = logging.getLogger(__name__)
 
 MAX_AUDIO_BYTES = 10_000_000
 MAX_TTS_CHARS = 1_000
@@ -169,6 +176,96 @@ class OpenAITTS:
             raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
 
 
+# Keyterms (ElevenLabs): at most 1000, each up to 50 characters and 5 words, none of these
+# characters. Kept to 100: above that ElevenLabs bills every request as at least 20 seconds.
+KEYTERM_BAD = set("<>{}[]\\")
+MAX_KEYTERMS = 100
+
+
+def keyterms(prompt: str | None) -> list[str]:
+    """The names hint ("Adaeze, Project Apollo, Lekki") as ElevenLabs keyterms."""
+    out: list[str] = []
+    for raw in (prompt or "").split(","):
+        term = " ".join("".join(" " if c in KEYTERM_BAD else c for c in raw).split())
+        if term and len(term) <= 50 and len(term.split()) <= 5 and term not in out:
+            out.append(term)
+        if len(out) >= MAX_KEYTERMS:
+            break
+    return out
+
+
+@dataclass
+class ElevenLabsSTT:
+    url: str
+    model: str
+    api_key: str
+    transport: httpx.AsyncBaseTransport | None = None
+    timeout: float = 60.0
+
+    async def transcribe(
+        self, audio: bytes, kind: str, language: str | None, prompt: str | None = None
+    ) -> str:
+        data: dict[str, str | list[str]] = {"model_id": self.model, "tag_audio_events": "false"}
+        if language:
+            data["language_code"] = language
+        terms = keyterms(prompt)
+        if terms:  # names to listen for (services/voice_words.py); +20% on ElevenLabs' price
+            data["keyterms"] = terms
+        files = {"file": (f"speech.{kind}", audio, f"audio/{kind}")}
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport, timeout=self.timeout, follow_redirects=False
+            ) as c:
+                r = await c.post(
+                    f"{self.url.rstrip('/')}/v1/speech-to-text",
+                    headers={"xi-api-key": self.api_key},
+                    data=data,
+                    files=files,
+                )
+        except httpx.HTTPError as exc:
+            raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
+        if r.status_code != 200:
+            raise VoiceError(f"Speech service error ({r.status_code})")
+        try:
+            text = r.json().get("text", "")
+        except (ValueError, AttributeError):
+            raise VoiceError("Speech service sent an unexpected answer") from None
+        return str(text).strip()
+
+
+@dataclass
+class ElevenLabsTTS:
+    url: str
+    model: str
+    voice_id: str
+    api_key: str
+    transport: httpx.AsyncBaseTransport | None = None
+    timeout: float = 60.0
+    media_type: str = "audio/mpeg"
+
+    async def speak(self, text: str) -> AsyncIterator[bytes]:
+        voice = quote(self.voice_id, safe="")
+        try:
+            async with (
+                httpx.AsyncClient(
+                    transport=self.transport, timeout=self.timeout, follow_redirects=False
+                ) as c,
+                c.stream(
+                    "POST",
+                    f"{self.url.rstrip('/')}/v1/text-to-speech/{voice}/stream",
+                    params={"output_format": "mp3_44100_128"},
+                    headers={"xi-api-key": self.api_key, "content-type": "application/json"},
+                    json={"text": text, "model_id": self.model},
+                ) as r,
+            ):
+                if r.status_code != 200:
+                    raise VoiceError(f"Speech service error ({r.status_code})")
+                async for chunk in r.aiter_bytes():
+                    yield chunk
+        except httpx.HTTPError as exc:
+            raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
+
+
 class FakeSTT:
     """Tests: a fixed sentence, so a test can tell what was "heard"."""
 
@@ -221,9 +318,20 @@ class Voice:
     tts_mode: str  # off | browser | server
 
 
+def _elevenlabs_key(settings: Settings, own: SecretStr | None) -> str | None:
+    key = settings.elevenlabs_api_key or own
+    return key.get_secret_value() if key else None
+
+
 def build_voice(settings: Settings) -> Voice:
     stt: SpeechToText | None = None
-    if settings.voice_stt == "openai":
+    if settings.voice_stt == "elevenlabs":
+        el_key = _elevenlabs_key(settings, settings.voice_stt_api_key)
+        if el_key:
+            stt = ElevenLabsSTT(settings.elevenlabs_url, settings.elevenlabs_stt_model, el_key)
+        else:
+            log.warning("VERO_VOICE_STT=elevenlabs needs VERO_ELEVENLABS_API_KEY: voice input off")
+    elif settings.voice_stt == "openai":
         key = settings.voice_stt_api_key
         secret = key.get_secret_value() if key else None
         stt = OpenAISTT(settings.voice_stt_url, settings.voice_stt_model, secret)
@@ -240,6 +348,21 @@ def build_voice(settings: Settings) -> Voice:
             key.get_secret_value() if key else None,
         )
         mode = "server"
+    elif settings.voice_tts == "elevenlabs":
+        tts_key = _elevenlabs_key(settings, settings.voice_tts_api_key)
+        voice_id = settings.elevenlabs_voice_id.strip()
+        if tts_key and voice_id:
+            tts = ElevenLabsTTS(
+                settings.elevenlabs_url, settings.elevenlabs_tts_model, voice_id, tts_key
+            )
+            mode = "server"
+        else:
+            # Not a crash: replies are read with the device's own voices instead.
+            log.warning(
+                "VERO_VOICE_TTS=elevenlabs needs VERO_ELEVENLABS_API_KEY and "
+                "VERO_ELEVENLABS_VOICE_ID: using on-device voices"
+            )
+            mode = "browser"
     elif settings.voice_tts == "fake" and settings.enable_fake_provider:
         tts = FakeTTS()
         mode = "server"
