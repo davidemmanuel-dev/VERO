@@ -130,6 +130,7 @@ vero/
 | Voice | Push to talk (tap, or hold and release) or hands-free (speech detected automatically), on desktop and phone. A live transcript shows while you talk; replies are read aloud sentence by sentence as they arrive; tap Stop or just start talking to interrupt. Speech to text uses your own server's service (OpenAI-compatible: OpenAI, Groq, or local Whisper/Speaches); speech uses on-device voices or an OpenAI-compatible service (OpenAI, Kokoro, Piper). **Recordings are not kept** unless you turn that on | ✅ Interaction 1 |
 | Artifacts | Documents, tables (CSV export), charts, Mermaid diagrams and small HTML/JS apps open in a panel beside the chat. Edit them yourself or press "Ask Vero to change"; every change is a version you can compare (line diff) and restore. HTML and diagrams run only in a **sandboxed frame with no cookies, no access to Vero and no network** | ✅ Interaction 3 |
 | Code runner | Vero runs Python (pandas, numpy, matplotlib, openpyxl) on CSV, Excel and JSON files attached to the chat and shows the printed results and charts. Each run is a fresh container: **no network, read-only, only the chosen files, CPU/memory/time limits, unprivileged user**. It asks first, showing the code; you can trust one chat so it stops asking. Off by default | ✅ Interaction 4 |
+| Interaction | Install as an app (phone home screen, desktop window) and share to Vero from any app's share sheet (text, links, photos, documents): a new message is filled in for you to check and send | ✅ Finish 3 |
 | Proactive | Notifications: a bell with everything (tasks that ran, watcher news, reminders that are due). Also sent to your browsers (Web Push, encrypted end to end), an email address you confirm with a code, or Telegram; each task and watcher picks its channels; quiet hours hold them until morning. The text is written by Vero's own templates, never by a web page or an email | ✅ Proactive 7 |
 | Proactive | Scheduled runs may only read. Anything that writes, sends or deletes is queued as an approval request showing the exact input, **even in Trusted mode**; approving re-checks your current rules first | ✅ Proactive 1 |
 | Chat | Resumable replies: a reply keeps being written on the server when you close the tab, lose the connection, switch chats or lock your phone. Opening the chat again (on any device) picks it up where it is, with nothing lost or repeated; only **Stop** ends it, and what was written so far is kept | ✅ Finish 1 |
@@ -387,6 +388,20 @@ and subscribes it; on a phone, add Vero to the home screen first (iOS needs that
 Push works only over https (or on localhost). Email needs `VERO_SMTP_*`; the address is used
 only after the person types the 6-digit code sent to it. Telegram uses the paired account.
 A task or watcher can pick its own channel in its panel ("Notify: …").
+
+### Install as an app, and share to Vero
+
+Vero can be installed like an app: on Android, Chrome's menu → **Install app** (or **Add to
+Home screen**); on desktop Chrome or Edge, the install icon in the address bar; on iPhone,
+Safari's Share → **Add to Home Screen**. It opens in its own window with Vero's icon.
+
+Once installed on Android (or ChromeOS/desktop Chrome), **Vero appears in the share sheet**:
+share a link, some text, photos or documents (PDF, Word, text, CSV, JSON…, up to 10 files)
+from any app and Vero opens a new chat with them filled in. **Nothing is sent until you
+press Send.** iPhone doesn't let web apps receive shares yet.
+
+Both need https (Tailscale's `https://…ts.net` name works) or localhost. If a share arrives
+before Vero has been opened once in that browser, Vero says so: open it, then share again.
 
 ### Notes and files
 

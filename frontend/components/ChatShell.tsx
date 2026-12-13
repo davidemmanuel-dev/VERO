@@ -42,6 +42,7 @@ import {
   type ThinkingMode,
   type User,
 } from "@/lib/api";
+import { registerServiceWorker, takeShare } from "@/lib/share";
 import { namePasted, prepareImage } from "@/lib/images";
 import Markdown from "./Markdown";
 import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
@@ -889,6 +890,37 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
     if (failures.length) setError(failures.join(" · "));
   }
+
+  // Something shared from another app (the phone's share sheet): put it in a new message
+  // for you to read and send. Waits for the model list, so the new chat gets the right model.
+  const shareHandled = useRef(false);
+  useEffect(() => {
+    if (shareHandled.current || !model) return;
+    shareHandled.current = true;
+    void registerServiceWorker();
+    const url = new URL(window.location.href);
+    const share = url.searchParams.get("share");
+    if (!share) return;
+    url.searchParams.delete("share");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    if (share !== "1") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setError("That share didn't reach Vero. Open Vero once, then share again.");
+      return;
+    }
+    void (async () => {
+      const shared = await takeShare();
+      if (!shared || (!shared.text && !shared.files.length)) {
+        setError("That share has expired or was empty. Share it again.");
+        return;
+      }
+      if (shared.text) setInput(shared.text);
+      if (shared.files.length) await attachFiles(shared.files);
+      setNotice("Shared with Vero. Check it, then press Send.");
+      setAnnounce("Shared items are in a new message. Check it, then press Send.");
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model]);
 
   // Refresh attachments that are still being read.
   const reading = pending.some((d) => d.status === "processing");

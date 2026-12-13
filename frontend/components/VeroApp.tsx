@@ -5,6 +5,7 @@ import { api, ensureCsrf, type AuthStatus, type User } from "@/lib/api";
 import AuthForm from "./AuthForm";
 import ChatShell from "./ChatShell";
 import { PrefsProvider } from "@/lib/prefs";
+import { clearShare } from "@/lib/share";
 
 export default function VeroApp() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
@@ -72,6 +73,7 @@ export default function VeroApp() {
         user={status.user}
         onLogout={async () => {
           await api.logout().catch(() => undefined);
+          await clearShare(); // a share waiting in this browser isn't for the next person
           await refresh();
         }}
         onAccountDeleted={() => void refresh()}
