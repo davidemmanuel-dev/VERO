@@ -49,6 +49,7 @@ import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
 import GraphPanel from "./GraphPanel";
 import TasksPanel from "./TasksPanel";
+import TodayPanel from "./TodayPanel";
 import WatchersPanel from "./WatchersPanel";
 import UsagePanel from "./UsagePanel";
 import PresetsPanel from "./PresetsPanel";
@@ -384,6 +385,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [todayOpen, setTodayOpen] = useState(false);
+  const [suggestionCount, setSuggestionCount] = useState(0);
   const [watchersOpen, setWatchersOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   // Things watchers noticed that haven't been read yet (the sidebar badge).
@@ -497,6 +500,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       // Optional, like memory.
     }
   }, []);
+  const loadSuggestions = useCallback(async () => {
+    try {
+      setSuggestionCount((await api.suggestions()).length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
   const loadActions = useCallback(async () => {
     try {
       setActionsWaiting((await api.actions()).length);
@@ -529,12 +539,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         setPrivateModel(m.private_model ?? null);
         setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions(), loadWatchNews()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions(), loadWatchNews(), loadSuggestions()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph, loadActions, loadWatchNews]);
+  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph, loadActions, loadWatchNews, loadSuggestions]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -734,6 +744,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     const panel = url.searchParams.get("panel");
     if (chat && /^[A-Za-z0-9_-]{1,64}$/.test(chat)) void openChat(chat).catch(() => setError("That chat isn't there any more."));
     else if (panel === "tasks") setTasksOpen(true);
+    else if (panel === "today") setTodayOpen(true);
     else if (panel === "watchers") setWatchersOpen(true);
     else if (panel === "usage") setUsageOpen(true);
   }
@@ -1330,6 +1341,27 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
               >
                 {graphToReview}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setTodayOpen(true);
+            }}
+            aria-label={
+              suggestionCount ? `Today, ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"}` : "Today"
+            }
+            className={navBtn}
+          >
+            <IconSpark className="h-4.5 w-4.5 text-amber-300" />
+            Today
+            {suggestionCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {suggestionCount}
               </span>
             )}
           </button>
@@ -2277,6 +2309,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             void loadWatchNews();
             refreshNotifications();
           }}
+        />
+      )}
+      {todayOpen && (
+        <TodayPanel
+          onClose={() => {
+            setTodayOpen(false);
+            void loadSuggestions();
+          }}
+          onChanged={() => void loadSuggestions()}
+          onOpenTasks={() => setTasksOpen(true)}
         />
       )}
       {tasksOpen && (

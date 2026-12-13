@@ -259,6 +259,58 @@ class Todo(Base):
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Goal(Base):
+    """Something the user is working toward. Check-ins and the suggestions inbox use it to
+    nudge (never to act). A sensitive goal reaches only a local model."""
+
+    __tablename__ = "goals"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    why: Mapped[str] = mapped_column(Text, default="")
+    # YYYY-MM-DD, or None.
+    target_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # active | done | dropped
+    status: Mapped[str] = mapped_column(String(8), default="active")
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
+    # [{"at": iso time, "text": "..."}], newest last.
+    progress: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    last_progress_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class Suggestion(Base):
+    """A proposal in the suggestions inbox. Vero proposes; the user decides. Accepting
+    one only does a small, local, reversible thing (add a to-do, move a reminder); nothing
+    is ever sent. `key` stops the same suggestion being made twice."""
+
+    __tablename__ = "suggestions"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_suggestions_user_key"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(120))
+    # The rule that made it (overdue, goal_quiet, goal_due, approvals), so a whole kind can
+    # be muted: a row with key "mute:<kind>" and status "muted" stops that rule.
+    kind: Mapped[str] = mapped_column(String(20), default="")
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    # {"type": "add_todo" | "snooze_todo" | "open", ...} or None.
+    action: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # About something sensitive: never listed for a cloud model.
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
+    # new | accepted | dismissed; a mute marker is muted | off
+    status: Mapped[str] = mapped_column(String(10), default="new")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class KnowledgeBase(Base):
     """A named collection of documents (a "knowledge base"). Presets can point at some."""
 

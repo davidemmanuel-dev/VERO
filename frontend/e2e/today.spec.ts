@@ -1,0 +1,71 @@
+import { expect, test, type Page } from "@playwright/test";
+import { openSidebarIfMobile, signIn } from "./helpers";
+
+async function openToday(page: Page) {
+  await openSidebarIfMobile(page);
+  await page.getByRole("button", { name: /^Today/ }).click();
+  return page.getByRole("dialog", { name: "Today" });
+}
+
+function inDays(n: number): string {
+  const d = new Date(Date.now() + n * 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+test("today: goals, suggestions you decide on, and the morning check-in", async ({ page }) => {
+  page.on("dialog", (d) => void d.accept());
+  await signIn(page, "owner");
+  const stamp = Date.now().toString(36);
+  const panel = await openToday(page);
+  const suggestions = panel.getByRole("region", { name: "Suggestions" });
+
+  // A goal with a date close by: Vero suggests checking in on it.
+  const goals = panel.getByRole("region", { name: "Goals" });
+  await goals.getByLabel("New goal").fill(`Ship Vero ${stamp}`);
+  await goals.getByLabel("Why it matters (optional)").fill("So it helps every day");
+  await goals.getByLabel("Target date (optional)").fill(inDays(3));
+  await goals.getByRole("button", { name: "Add goal" }).click();
+  const goal = goals.getByRole("listitem", { name: `Ship Vero ${stamp}` });
+  await expect(goal).toContainText("no progress yet");
+  await expect(goal).toContainText(`target ${inDays(3)}`);
+
+  // Reopen the panel: the suggestion is waiting, and nothing happened on its own.
+  await page.getByRole("button", { name: "Close Today" }).click();
+  await openToday(page);
+  const due = suggestions.getByRole("listitem").filter({ hasText: `Ship Vero ${stamp}` });
+  await expect(due).toContainText("is due in 3 days");
+  await expect(due).toContainText("Check in on it");
+
+  // Log progress, mark it sensitive.
+  await goal.getByLabel(`Progress on Ship Vero ${stamp}`).fill("wrote the tests");
+  await goal.getByRole("button", { name: "Log progress" }).click();
+  await expect(goal).toContainText("progress today");
+  await goal.getByRole("button", { name: "Progress (1)" }).click();
+  await expect(goal.getByRole("list", { name: /^Progress on/ })).toContainText("wrote the tests");
+  await goal.getByRole("button", { name: "Sensitive" }).click();
+  await expect(goal.getByRole("button", { name: "Sensitive" })).toHaveAttribute("aria-pressed", "true");
+  await expect(goal).toContainText("Local only");
+
+  // Stop suggesting this kind, then turn it back on.
+  await due.getByRole("button", { name: "Stop suggesting these" }).click();
+  await expect(due).toHaveCount(0);
+  const turnOn = suggestions.getByRole("button", { name: "Turn back on: Goals whose date is close" });
+  await expect(turnOn).toBeVisible();
+  await turnOn.click();
+  await expect(turnOn).toHaveCount(0);
+
+  // The morning check-in: on, then off again.
+  const morning = panel.getByRole("region", { name: "Morning check-in" });
+  await morning.getByLabel("Morning check-in time").fill("07:15");
+  const on = morning.getByRole("checkbox", { name: "Every day at" });
+  await on.click(); // saved first, then shown as on
+  await expect(on).toBeChecked();
+  await on.click();
+  await expect(on).not.toBeChecked();
+
+  // Done, then deleted.
+  await goal.getByRole("button", { name: "Mark done" }).click();
+  await expect(goal).toContainText("Done");
+  await goal.getByRole("button", { name: "Delete" }).click();
+  await expect(goal).toHaveCount(0);
+});
