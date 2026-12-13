@@ -158,9 +158,8 @@ REGISTRY: dict[str, Pref] = {
         ),
         Pref(
             "voice.model", "model", None, "Model for spoken replies", "Voice",
-            "What answers when you talk (the mic, Call Vero, Hey Vero). Empty: a fast "
-            "Claude model (Sonnet) when the chat uses Claude, so Vero starts talking sooner; "
-            "a chat on Haiku or another provider keeps its own.",
+            "What answers when you talk (the mic, Call Vero, Hey Vero). Empty: the chat's own "
+            "model. vero voicecheck times each one on your server."
         ),
         Pref(
             "voice.name_hints", "bool", True, "Help it hear your names", "Voice",

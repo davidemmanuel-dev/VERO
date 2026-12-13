@@ -55,17 +55,6 @@ def pick_model(mode: Mode, model_id: str, models: list[ModelInfo]) -> str:
     return max(family, key=_rank).id
 
 
-def voice_model(model_id: str, models: list[ModelInfo]) -> str:
-    """The model for a spoken reply when none is chosen: a Claude chat moves down to the
-    middle of its family (Sonnet), which starts talking much sooner than the strongest;
-    a faster or non-Claude model is kept."""
-    chosen = next((m for m in models if m.id == model_id), None)
-    if chosen is None or chosen.provider != "claude" or _rank(chosen) <= 1:
-        return model_id
-    middle = [m for m in models if m.provider == "claude" and "sonnet" in m.model.lower()]
-    return middle[0].id if middle else model_id
-
-
 def as_mode(value: object) -> Mode:
     return value if value in MODES else DEFAULT_MODE
 

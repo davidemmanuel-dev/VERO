@@ -63,9 +63,7 @@ def test_spoken_must_be_a_yes_or_no(owner: TestClient) -> None:
     assert r.status_code == 422
 
 
-def test_a_spoken_turn_moves_opus_to_sonnet_unless_you_choose(
-    app: FastAPI, owner: TestClient
-) -> None:
+def test_a_spoken_turn_uses_the_voice_model_you_choose(app: FastAPI, owner: TestClient) -> None:
     claude, _ = app.state.registry.resolve("claude:claude-opus-5-5")
     made: list[FakeSDKClient] = []
 
@@ -76,38 +74,15 @@ def test_a_spoken_turn_moves_opus_to_sonnet_unless_you_choose(
 
     claude._client_factory = factory
     cid = new_chat(owner, model="claude:claude-opus-5-5", mode="think")
-    # Opus is slow to start talking: a spoken reply comes from Sonnet.
+    # Nothing chosen: the chat's own model, spoken or typed.
     send(owner, cid, "how you doing", spoken=True)
-    assert made[0].options.model == "claude-sonnet-5-5"
-    # Typed, the chat's own model.
-    made.clear()
-    send(owner, cid, "and typed?")
     assert made[0].options.model == "claude-opus-5-5"
-    # Settings > Voice > Model for spoken replies wins.
+    # Settings > Voice > Model for spoken replies: spoken turns only.
     r = owner.put("/api/settings/voice.model", json={"value": "claude:claude-haiku-5-5"})
     assert r.is_success
     made.clear()
     send(owner, cid, "quick one", spoken=True)
     assert made[0].options.model == "claude-haiku-5-5"
-    # Even the strongest, if that is the choice.
-    owner.put("/api/settings/voice.model", json={"value": "claude:claude-opus-5-5"})
     made.clear()
-    send(owner, cid, "take your time", spoken=True)
+    send(owner, cid, "and typed?")
     assert made[0].options.model == "claude-opus-5-5"
-
-
-def test_the_voice_model_never_leaves_another_provider() -> None:
-    from vero.providers.base import ModelInfo
-    from vero.services.modes import voice_model
-
-    models = [
-        ModelInfo("claude:claude-opus-5-5", "claude", "claude-opus-5-5", "Opus"),
-        ModelInfo("claude:claude-sonnet-5-5", "claude", "claude-sonnet-5-5", "Sonnet"),
-        ModelInfo("claude:claude-haiku-5-5", "claude", "claude-haiku-5-5", "Haiku"),
-        ModelInfo("ollama:llama", "ollama", "llama", "Llama"),
-    ]
-    assert voice_model("claude:claude-opus-5-5", models) == "claude:claude-sonnet-5-5"
-    assert voice_model("claude:claude-haiku-5-5", models) == "claude:claude-haiku-5-5"
-    assert voice_model("claude:claude-sonnet-5-5", models) == "claude:claude-sonnet-5-5"
-    assert voice_model("ollama:llama", models) == "ollama:llama"
-    assert voice_model("claude:claude-opus-5-5", models[:1]) == "claude:claude-opus-5-5"

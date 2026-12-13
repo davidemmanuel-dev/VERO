@@ -71,7 +71,7 @@ from vero.services.compaction import (
     transcript,
 )
 from vero.services.memory import get_memory, memories_for_model, memory_block
-from vero.services.modes import pick_model, turn_mode, voice_model
+from vero.services.modes import pick_model, turn_mode
 from vero.services.prefs import Prefs
 from vero.services.research import RESEARCH_TOOLS
 from vero.services.router import Route, classify
@@ -481,13 +481,13 @@ class ChatService:
             if spoken:
                 # Said aloud: answer at once, no thinking pass and no second-opinion check,
                 # which would leave the caller in silence. The voice model (Settings ->
-                # Voice), else a quick-to-start one from the chat's family.
+                # Voice), else the chat's own.
                 models = self.registry.models()
                 chosen = user and self.prefs.value(db, user, "voice.model")
                 spoken_model = (
                     chosen
                     if isinstance(chosen, str) and any(m.id == chosen for m in models)
-                    else voice_model(model_id, models)
+                    else model_id
                 )
                 if conv.private:
                     spoken_model = model_id  # never leaves the local model
