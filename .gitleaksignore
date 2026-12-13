@@ -5,3 +5,6 @@
 
 # A made-up AWS key that test_redact_removes_secrets checks is redacted.
 603acd5bd806bb62969b6eee653c2e611e2cf203:backend/tests/test_units.py:aws-access-token:21
+
+# A made-up ElevenLabs key ("wrong-key-123") that test_voicecheck checks is never printed.
+267d92958cb6470b1688ebcd85c51068fda86111:backend/tests/test_voice_live.py:generic-api-key:370

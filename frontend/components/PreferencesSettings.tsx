@@ -219,6 +219,7 @@ export function Preferences() {
                     name={i.label}
                     value={i.value}
                     disabled={!!i.locked_by}
+                    emptyLabel={i.key === "voice.model" ? "Automatic" : undefined}
                     onChange={(v) => void run(() => set(i.key, v))}
                   />
                   {i.mine && !i.locked_by && (

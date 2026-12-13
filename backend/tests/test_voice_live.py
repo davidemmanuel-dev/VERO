@@ -365,3 +365,11 @@ def test_voicecheck_reports_each_part_without_secrets(
     assert voicecheck.run() == 1
     out = capsys.readouterr().out
     assert "[FAIL] Vero's voice" in out and "voice ID" in out and standin.KEY not in out
+    # A key pasted with quotes and a space: a 401, and what is wrong with it, never the key.
+    standin_env.setenv("VERO_ELEVENLABS_VOICE_ID", "voice123")
+    pasted = " '" + "not-a-real" + "'"
+    standin_env.setenv("VERO_ELEVENLABS_API_KEY", pasted)
+    assert voicecheck.run() == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] Vero's voice" in out and "quotes around it" in out, out
+    assert "spaces or a line break" in out and "sk_" in out and "not-a-real" not in out
