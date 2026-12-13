@@ -268,6 +268,8 @@ export type KnowledgeBase = {
   id: string;
   name: string;
   description: string;
+  /** Never searched or embedded for a cloud model. */
+  sensitive: boolean;
   created_at: string;
   documents: number;
 };
@@ -324,6 +326,8 @@ export type Memory = {
   status: "pending" | "active";
   source: "user" | "assistant";
   flagged: boolean;
+  /** Only a local model (Private chats) ever sees it. */
+  sensitive: boolean;
   conversation_id: string | null;
   created_at: string;
   updated_at: string;
@@ -644,7 +648,7 @@ export const api = {
   knowledgeBases: () => request<KnowledgeBase[]>("GET", "/api/knowledge"),
   createKnowledgeBase: (name: string, description = "") =>
     request<KnowledgeBase>("POST", "/api/knowledge", { name, description }),
-  patchKnowledgeBase: (id: string, body: { name?: string; description?: string }) =>
+  patchKnowledgeBase: (id: string, body: { name?: string; description?: string; sensitive?: boolean }) =>
     request<KnowledgeBase>("PATCH", `/api/knowledge/${id}`, body),
   deleteKnowledgeBase: (id: string) => request<void>("DELETE", `/api/knowledge/${id}`),
   documents: (kbId: string) => request<Doc[]>("GET", `/api/knowledge/${kbId}/documents`),
@@ -655,6 +659,8 @@ export const api = {
   setMemoryEnabled: (enabled: boolean) => request<void>("PUT", "/api/memory/settings", { enabled }),
   addMemory: (content: string) => request<Memory>("POST", "/api/memory", { content }),
   editMemory: (id: string, content: string) => request<Memory>("PATCH", `/api/memory/${id}`, { content }),
+  setMemorySensitive: (id: string, sensitive: boolean) =>
+    request<Memory>("PATCH", `/api/memory/${id}`, { sensitive }),
   approveMemory: (id: string, content?: string) =>
     request<Memory>("POST", `/api/memory/${id}/approve`, content === undefined ? {} : { content }),
   rejectMemory: (id: string) => request<void>("POST", `/api/memory/${id}/reject`),

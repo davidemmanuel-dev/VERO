@@ -49,8 +49,8 @@ def _kb_out(db: Session, kb: KnowledgeBase) -> KnowledgeBaseOut:
         select(func.count()).select_from(Document).where(Document.knowledge_base_id == kb.id)
     )
     return KnowledgeBaseOut(
-        id=kb.id, name=kb.name, description=kb.description, created_at=kb.created_at,
-        documents=int(n or 0),
+        id=kb.id, name=kb.name, description=kb.description, sensitive=kb.sensitive,
+        created_at=kb.created_at, documents=int(n or 0),
     )  # fmt: skip
 
 
@@ -134,7 +134,9 @@ def create_kb(
     )
     if (count or 0) >= MAX_KNOWLEDGE_BASES:
         raise HTTPException(400, f"At most {MAX_KNOWLEDGE_BASES} knowledge bases")
-    kb = KnowledgeBase(user_id=user.id, name=body.name, description=body.description)
+    kb = KnowledgeBase(
+        user_id=user.id, name=body.name, description=body.description, sensitive=body.sensitive
+    )
     db.add(kb)
     audit(db, user.id, "knowledge.created", knowledge_base=kb.id)
     db.commit()
@@ -145,6 +147,7 @@ def create_kb(
 def patch_kb(
     kid: ObjId,
     body: KnowledgeBasePatch,
+    request: Request,
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ) -> KnowledgeBaseOut:
@@ -153,6 +156,8 @@ def patch_kb(
         kb.name = body.name
     if body.description is not None:
         kb.description = body.description
+    if body.sensitive is not None:
+        _svc(request).set_sensitive(db, kb, body.sensitive)
     db.commit()
     return _kb_out(db, kb)
 

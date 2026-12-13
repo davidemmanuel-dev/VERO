@@ -190,6 +190,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "id": k.id,
                 "name": k.name,
                 "description": k.description,
+                "sensitive": k.sensitive,
                 "created_at": _iso(k.created_at),
             }
             for k in kbs
@@ -221,6 +222,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "status": m.status,
                 "source": m.source,
                 "flagged": m.flagged,
+                "sensitive": m.sensitive,
                 "conversation_id": m.conversation_id,
                 "created_at": _iso(m.created_at),
                 "updated_at": _iso(m.updated_at),

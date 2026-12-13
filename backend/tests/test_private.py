@@ -149,6 +149,7 @@ def test_private_chat_makes_zero_outbound_network_calls(
 ) -> None:
     papp.state.knowledge.embedder = ConceptEmbedder()
     powner.post("/api/memory", json={"content": "Lives in Abuja"})
+    powner.post("/api/memory", json={"content": "Takes metformin daily", "sensitive": True})
     # Settings that would otherwise call out: deep mode with a self-check, auto routing.
     r = powner.put("/api/settings/chat.self_check", json={"value": "deep"})
     assert r.status_code == 200, r.text
@@ -176,9 +177,12 @@ def test_private_chat_makes_zero_outbound_network_calls(
 
     assert net.calls == []
     assert cloud.calls == []
-    # Every model call went to the local model, and it saw no memory and no tools.
+    # Every model call went to the local model. It saw no tools; it read the memories,
+    # sensitive ones included, as nothing leaves the server.
     assert local.bodies and all(b["model"] == "llama3" for b in local.bodies)
-    assert all("Lives in Abuja" not in json.dumps(b) for b in local.bodies)
+    assert all("tools" not in b for b in local.bodies)
+    assert any("Lives in Abuja" in json.dumps(b) for b in local.bodies)
+    assert any("Takes metformin daily" in json.dumps(b) for b in local.bodies)
     # The file was not embedded (keyword search only) and the title came from the local model.
     with papp.state.db.session() as db:
         conv = db.get(Conversation, cid)

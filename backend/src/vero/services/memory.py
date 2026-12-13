@@ -300,20 +300,24 @@ def find_duplicate(db: Session, user_id: str, text: str) -> Memory | None:
     return None
 
 
-def add_memory(db: Session, settings: Settings, user_id: str, text: str) -> Memory:
+def add_memory(
+    db: Session, settings: Settings, user_id: str, text: str, *, sensitive: bool = False
+) -> Memory:
     """The user adds a memory themselves: it is active at once. Caller commits."""
     clean = check_text(text)
     dup = find_duplicate(db, user_id, clean)
     if dup is not None:
         if dup.status == "pending":
-            return approve_memory(db, settings, dup)
+            dup = approve_memory(db, settings, dup)
+        if sensitive:
+            set_memory_sensitive(db, dup, True)
         return dup
     if _count(db, user_id, "active") >= settings.memory_max_items:
         raise MemoryLimit(f"Memory is full ({settings.memory_max_items}). Delete some first.")
-    m = Memory(user_id=user_id, content=clean, status="active", source="user")
+    m = Memory(user_id=user_id, content=clean, status="active", source="user", sensitive=sensitive)
     db.add(m)
     db.flush()
-    audit(db, user_id, "memory.added", memory=m.id, chars=len(clean))
+    audit(db, user_id, "memory.added", memory=m.id, chars=len(clean), sensitive=sensitive)
     return m
 
 
@@ -422,6 +426,23 @@ def edit_memory(db: Session, m: Memory, content: str) -> Memory:
         m.updated_at = utcnow()
         audit(db, m.user_id, "memory.edited", memory=m.id, chars=len(clean))
     return m
+
+
+def set_memory_sensitive(db: Session, m: Memory, sensitive: bool) -> Memory:
+    """Sensitive memories are shown only to a local model (Private chats)."""
+    if m.sensitive != sensitive:
+        m.sensitive = sensitive
+        audit(
+            db, m.user_id, "memory.sensitive" if sensitive else "memory.not_sensitive", memory=m.id
+        )
+    return m
+
+
+def memories_for_model(db: Session, user_id: str, *, local: bool) -> list[Memory]:
+    """Active memories a model may see: all of them for a local model, none of the
+    sensitive ones for any other (the cloud)."""
+    items = list_memories(db, user_id, "active")
+    return items if local else [m for m in items if not m.sensitive]
 
 
 def delete_memory(db: Session, m: Memory, *, action: str = "memory.deleted") -> None:

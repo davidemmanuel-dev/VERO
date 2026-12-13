@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 import numpy as np
-from sqlalchemy import bindparam, delete, func, or_, select, text
+from sqlalchemy import bindparam, delete, func, or_, select, text, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -28,6 +28,7 @@ from vero.knowledge.embeddings import Embedder, EmbeddingError, from_blob, to_bl
 from vero.knowledge.images import ImageRejected, clean_image
 from vero.knowledge.parse import ParseError, run_parser
 from vero.models import Chunk, Conversation, Document, KnowledgeBase
+from vero.services.audit import audit
 
 log = logging.getLogger("vero.knowledge")
 
@@ -227,12 +228,20 @@ class KnowledgeService:
                 if doc is None or doc.status != "processing":
                     return
                 kind, path = doc.kind, self.path_for(doc)
-                # A file attached to a private chat is never sent to the embedding
-                # service (it may be in the cloud): keyword search only.
+                # A file attached to a private chat, or in a sensitive knowledge base, is
+                # never sent to the embedding service (it may be in the cloud): keyword
+                # search only.
                 private = bool(
                     doc.conversation_id
                     and db.scalar(
                         select(Conversation.private).where(Conversation.id == doc.conversation_id)
+                    )
+                ) or bool(
+                    doc.knowledge_base_id
+                    and db.scalar(
+                        select(KnowledgeBase.sensitive).where(
+                            KnowledgeBase.id == doc.knowledge_base_id
+                        )
                     )
                 )
             s = self.settings
@@ -271,6 +280,11 @@ class KnowledgeService:
                     doc = db.get(Document, doc_id)
                     if doc is None:  # deleted while processing
                         return
+                    keep = vectors
+                    if keep and doc.knowledge_base_id:
+                        kb = db.get(KnowledgeBase, doc.knowledge_base_id)
+                        if kb is not None and kb.sensitive:  # marked while this file was read
+                            keep = None
                     db.execute(delete(Chunk).where(Chunk.document_id == doc_id))
                     for i, p in enumerate(passages):
                         db.add(
@@ -280,12 +294,12 @@ class KnowledgeService:
                                 ord=i,
                                 page=p.page,
                                 text=p.text,
-                                embedding=to_blob(vectors[i]) if vectors else None,
+                                embedding=to_blob(keep[i]) if keep else None,
                             )
                         )
                     doc.status, doc.error = "ready", None
                     doc.chars, doc.pages = chars, result.get("pages")
-                    doc.embedding_model = model
+                    doc.embedding_model = model if keep else None
                     db.commit()
 
             try:
@@ -293,6 +307,41 @@ class KnowledgeService:
             except Exception:
                 log.exception("saving document %s failed", doc_id)
                 self._fail(doc_id, "This file could not be saved.")
+
+    def set_sensitive(self, db: Session, kb: KnowledgeBase, sensitive: bool) -> int:
+        """Mark a knowledge base sensitive (or not). Marking it drops its documents' vectors,
+        which came from the embedding service, so it is keyword-searched only from now on.
+        Returns how many documents lost their vectors. Caller commits."""
+        dropped = 0
+        if sensitive and not kb.sensitive:
+            doc_ids = list(
+                db.scalars(select(Document.id).where(Document.knowledge_base_id == kb.id))
+            )
+            if doc_ids:
+                db.execute(
+                    update(Chunk).where(Chunk.document_id.in_(doc_ids)).values(embedding=None)
+                )
+                dropped = int(
+                    db.scalar(
+                        select(func.count())
+                        .select_from(Document)
+                        .where(Document.id.in_(doc_ids), Document.embedding_model.is_not(None))
+                    )
+                    or 0
+                )
+                db.execute(
+                    update(Document).where(Document.id.in_(doc_ids)).values(embedding_model=None)
+                )
+        if kb.sensitive != sensitive:
+            kb.sensitive = sensitive
+            audit(
+                db,
+                kb.user_id,
+                "knowledge.sensitive" if sensitive else "knowledge.not_sensitive",
+                knowledge_base=kb.id,
+                vectors_dropped=dropped,
+            )
+        return dropped
 
     # -- reading ---------------------------------------------------------------------------
     def document_text(self, db: Session, doc: Document) -> str:
@@ -309,8 +358,12 @@ class KnowledgeService:
         conversation_id: str | None,
     ) -> list[str]:
         """Ready documents a chat may search: the preset's knowledge bases (or all of the
-        user's knowledge bases when the preset names none) plus this chat's own files."""
-        kb_q = select(KnowledgeBase.id).where(KnowledgeBase.user_id == user_id)
+        user's knowledge bases when the preset names none) plus this chat's own files.
+        Sensitive knowledge bases are never searched: the model searching is a cloud one
+        (local models have no tools), and the hits would be sent to it."""
+        kb_q = select(KnowledgeBase.id).where(
+            KnowledgeBase.user_id == user_id, KnowledgeBase.sensitive.is_(False)
+        )
         if knowledge_base_ids:
             kb_q = kb_q.where(KnowledgeBase.id.in_(knowledge_base_ids))
         kbs = list(db.scalars(kb_q))
