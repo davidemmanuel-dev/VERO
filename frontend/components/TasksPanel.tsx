@@ -38,7 +38,7 @@ function RunLine({ r }: { r: TaskRun }) {
       <div className="flex flex-wrap items-center gap-x-2 text-zinc-400">
         <span className={`font-medium ${tone}`}>{label}</span>
         <span>{when(r.started_at)}</span>
-        <span>· {r.trigger === "manual" ? "run now" : r.trigger === "retry" ? `retry ${r.attempt - 1}` : "on schedule"}</span>
+        <span>· {r.trigger === "manual" ? "run now" : r.trigger === "retry" ? `retry ${r.attempt - 1}` : r.trigger === "event" ? "when it happened" : "on schedule"}</span>
         {r.cost_usd != null && <span>· {cost(r.cost_usd)}</span>}
         {r.actions > 0 && <span className="text-amber-200">· {r.actions} to approve</span>}
       </div>
@@ -115,7 +115,8 @@ function TaskCard({
   }
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (await act(() => api.editTask(t.id, { schedule, prompt }))) setEditing(false);
+    const body = t.kind === "event" ? { prompt } : { schedule, prompt };
+    if (await act(() => api.editTask(t.id, body))) setEditing(false);
   }
 
   return (
@@ -129,7 +130,15 @@ function TaskCard({
           </div>
           <p className="text-xs text-zinc-400">{t.schedule_label}</p>
           <p className="text-xs text-zinc-500">
-            {t.next_run_at ? `Next: ${when(t.next_run_at)}` : t.kind === "once" && t.last_run_at ? "Finished" : "Not scheduled"}
+            {t.next_run_at
+              ? `Next: ${when(t.next_run_at)}`
+              : t.kind !== "cron" && t.last_run_at && !t.enabled
+                ? "Finished"
+                : t.kind === "event"
+                  ? t.enabled
+                    ? `Waiting${t.trigger?.repeat ? " (every time)" : ""}`
+                    : "Not waiting"
+                  : "Not scheduled"}
             {t.last_run && (
               <>
                 {" · Last: "}
@@ -146,10 +155,12 @@ function TaskCard({
 
       {editing ? (
         <form onSubmit={save} className="space-y-2">
-          <label className="block text-xs text-zinc-400">
-            When
-            <input value={schedule} onChange={(e) => setSchedule(e.target.value)} className={field} />
-          </label>
+          {t.kind !== "event" && (
+            <label className="block text-xs text-zinc-400">
+              When
+              <input value={schedule} onChange={(e) => setSchedule(e.target.value)} className={field} />
+            </label>
+          )}
           <label className="block text-xs text-zinc-400">
             What to do
             <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={3} className={field} />

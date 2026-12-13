@@ -330,6 +330,10 @@ def accept(db: Session, s: Suggestion, now: datetime | None = None) -> dict[str,
             audit(db, s.user_id, "suggestion.dismissed", suggestion=s.id, reason="gone")
             return {"type": kind, "gone": True}
         fu.done, fu.done_at = True, now
+        if fu.replied_at is None:
+            from vero.services.tasks import disarm
+
+            disarm(db, s.user_id, "reply", fu.id)
         result["follow_up_id"] = fu.id
     elif kind == "open":
         panel = action.get("panel")

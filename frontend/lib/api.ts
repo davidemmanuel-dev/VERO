@@ -117,7 +117,7 @@ export type GraphOverview = {
 export type TaskRun = {
   id: string;
   task_id: string;
-  trigger: "schedule" | "retry" | "manual";
+  trigger: "schedule" | "retry" | "manual" | "event";
   attempt: number;
   status: "running" | "ok" | "error";
   output: string;
@@ -132,7 +132,7 @@ export type ScheduledTask = {
   id: string;
   name: string;
   prompt: string;
-  kind: "cron" | "once";
+  kind: "cron" | "once" | "event";
   schedule: string;
   schedule_label: string;
   timezone: string;
@@ -149,7 +149,10 @@ export type ScheduledTask = {
   last_run: TaskRun | null;
   /** null: the user's default channels. */
   notify_channels: NotifyChannel[] | null;
+  /** A "when …" task: what it waits for. */
+  trigger: TaskTrigger | null;
 };
+export type TaskTrigger = { type: "reply" | "watcher"; id: string; repeat?: boolean };
 export type ReviewSetting = {
   enabled: boolean;
   time: string;
@@ -220,6 +223,8 @@ export type TaskBody = {
   model?: string | null;
   private?: boolean;
   tools?: string[];
+  /** Instead of a schedule: run when this happens. */
+  when?: TaskTrigger;
 };
 export type Integrations = {
   google: { available: boolean; connected: boolean; email: string | null; services: string[]; scopes: string[] };

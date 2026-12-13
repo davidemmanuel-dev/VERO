@@ -49,6 +49,7 @@ async def check_replies(
     or None when Gmail isn't connected or can't be read."""
     from vero.integrations.google import GMAIL, Google
     from vero.security.crypto import load_secret_box
+    from vero.services.tasks import fire_event
 
     with database.session() as db:
         todo = [
@@ -88,5 +89,6 @@ async def check_replies(
                 if f.user_id == user_id and f.replied_at is None:
                     f.replied_at = utcnow()
                     audit(db, user_id, "follow_up.replied", follow_up=f.id)
+                    fire_event(db, user_id, "reply", f.id)  # a "when they reply" task
             db.commit()
     return len(found)

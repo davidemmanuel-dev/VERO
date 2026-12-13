@@ -502,7 +502,7 @@ class ScheduledTask(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     prompt: Mapped[str] = mapped_column(Text)
-    kind: Mapped[str] = mapped_column(String(8))  # once | cron
+    kind: Mapped[str] = mapped_column(String(8))  # once | cron | event
     schedule_text: Mapped[str] = mapped_column(String(200))
     cron: Mapped[str | None] = mapped_column(String(100), nullable=True)
     run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -524,6 +524,9 @@ class ScheduledTask(Base):
     # Where to tell the user a run finished: push | email | telegram (the in-app list always).
     # None: the user's default channels.
     notify_channels: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # kind "event": what starts a run, {"type": "reply" | "watcher", "id": ..., "repeat":
+    # bool}. It waits (next_run_at empty) until that happens; a once-only one then stops.
+    trigger: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )

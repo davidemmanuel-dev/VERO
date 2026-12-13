@@ -277,6 +277,10 @@ def mark_seen(db: Session, user_id: str, watcher_id: str | None = None) -> None:
 def _record(db: Session, w: Watcher, kind: str, summary: str, value: str | None = None) -> None:
     db.add(WatchEvent(watcher_id=w.id, user_id=w.user_id, kind=kind, summary=summary, value=value))
     db.flush()
+    if kind != "paused":  # it saw what it watches for: a "when this changes" task runs
+        from vero.services.tasks import fire_event
+
+        fire_event(db, w.user_id, "watcher", w.id)
     old = db.scalars(
         select(WatchEvent.id)
         .where(WatchEvent.watcher_id == w.id)

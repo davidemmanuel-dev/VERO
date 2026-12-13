@@ -14,6 +14,7 @@ from vero.api.schemas import ObjId
 from vero.models import User, Watcher, WatchEvent
 from vero.services import watchers as svc
 from vero.services.audit import audit
+from vero.services.tasks import disarm
 
 router = APIRouter(prefix="/api", tags=["watchers"])
 
@@ -134,6 +135,7 @@ def edit(
 @router.delete("/watchers/{wid}", status_code=204)
 def delete(wid: ObjId, user: User = Depends(current_user), db: Session = Depends(get_db)) -> None:
     db.delete(_owned(db, user, wid))
+    disarm(db, user.id, "watcher", wid)
     audit(db, user.id, "watcher.deleted", watcher=wid)
     db.commit()
 
