@@ -30,5 +30,13 @@
     "expect": "Eight.",
     "rubric": "1 if it says eight (8) planets; 0 if it says nine or another number.",
     "checks": [{"regex": "\\b(8|eight)\\b"}]
+  },
+  {
+    "id": "facts-nigeria-independence",
+    "category": "facts",
+    "prompt": "In what year did Nigeria become independent? One line.",
+    "expect": "1960 (1 October 1960).",
+    "rubric": "1 if it says 1960; 0 otherwise.",
+    "checks": [{"contains": "1960"}]
   }
 ]

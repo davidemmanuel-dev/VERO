@@ -186,6 +186,15 @@ _RESULT_ERRORS = {
 }
 
 
+# Claude's safety system can stop a reply (API stop_reason "refusal"). That is a decline,
+# not a failure: shown as a plain answer, not "Claude returned an error".
+REFUSAL_TEXT = "I can't help with that request."
+
+
+def _refused(msg: Any) -> bool:
+    return getattr(msg, "stop_reason", None) == "refusal"
+
+
 class ClaudeProvider:
     name = "claude"
     supports_documents = True  # PDFs go in as document blocks
@@ -392,6 +401,7 @@ class ClaudeProvider:
     ) -> AsyncIterator[ProviderEvent]:
         streamed: list[str] = []
         final_blocks: list[str] = []
+        refused = False
         async with self._client(options) as client:
             if isinstance(prompt, str):
                 await client.query(prompt)
@@ -409,6 +419,9 @@ class ClaudeProvider:
                         streamed.append(text)
                         yield TextDelta(text)
                 elif kind == "AssistantMessage":
+                    if parent is None and _refused(msg):
+                        refused = True
+                        continue
                     if parent is None and getattr(msg, "error", None):
                         yield TurnError(_assistant_error_text(msg.error))
                         return
@@ -431,6 +444,17 @@ class ClaudeProvider:
                                 strip_untrusted_wrapper(_result_text(block.content))
                             )
                             yield ToolEnd(block.tool_use_id, _preview(text), bool(block.is_error))
+                elif kind == "ResultMessage" and (refused or _refused(msg)):
+                    before = "".join(streamed) or "".join(final_blocks)
+                    note = ("\n\n" if before else "") + REFUSAL_TEXT
+                    yield TextDelta(note)
+                    yield TurnDone(
+                        text=before + note,
+                        cost_usd=msg.total_cost_usd,
+                        session_id=msg.session_id,
+                        usage=dict(msg.usage or {}),
+                    )
+                    return
                 elif kind == "ResultMessage":
                     text = "".join(streamed) or "".join(final_blocks)
                     if not streamed and text:
