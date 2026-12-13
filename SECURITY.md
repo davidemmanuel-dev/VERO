@@ -692,6 +692,13 @@ shell tools. Vero disables all of that explicitly:
     and is closed (tracks stopped) when push-to-talk ends or hands-free is turned off. The
     app's Permissions-Policy allows the microphone for Vero's own origin only
     (`microphone=(self)`), never for frames (artifacts can't ask for it).
+  - **Call Vero** (a full-screen hands-free call, from the chat's Call button or the app
+    icon's "Call Vero" shortcut): the shortcut link `/?call=1` only opens the screen; the
+    microphone waits for a tap on **Start call**, so a link can never open it by itself. Mute
+    and End call close the microphone at once; the screen's wake lock is released on end. It
+    is not offered in Private chats (server voice is off there). Approvals are never answered
+    by voice: the call says one waits and you look at it after hanging up. It is the same
+    voice path as hands-free (same checks below), not a phone line: no new endpoint.
   - Recordings stay in memory: checked (allowed type, magic bytes that match, at most 10 MB,
     WAV at most `VERO_VOICE_MAX_SECONDS`), sent to the operator's speech service, and dropped.
     They are kept (in the database, deleted with the chat or account) only if the user turns
