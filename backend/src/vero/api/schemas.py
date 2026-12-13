@@ -268,6 +268,8 @@ class ChatDetailOut(ChatOut):
     summary: str | None = None
     summary_upto_id: int | None = None
     forked_from_title: str | None = None
+    # A reply is being written right now: follow it with GET /api/chats/{id}/stream.
+    streaming: bool = False
 
 
 class SendIn(In):

@@ -465,6 +465,8 @@ export type ChatDetail = Chat & {
   summary?: string | null;
   summary_upto_id?: number | null;
   forked_from_title?: string | null;
+  // A reply is being written right now (follow it with followReply).
+  streaming?: boolean;
 };
 export type Preset = {
   id: string;
@@ -841,6 +843,8 @@ export type StreamEvent =
       };
     }
   | { event: "error"; data: { message: string } }
+  // Stopped with the Stop button (perhaps in another tab); what was written is kept.
+  | { event: "stopped"; data: Record<string, never> }
   | { event: "tool_start"; data: ToolStep }
   | { event: "tool_end"; data: { id: string; status: "done" | "error"; output: string | null } }
   | { event: "approval"; data: PendingApproval }
@@ -993,6 +997,149 @@ export const notifyApi = {
     request<void>("PUT", `/api/notifications/channels/${kind}/${encodeURIComponent(id)}`, { channels }),
 };
 
+/** Events that end a reply: nothing follows them. */
+const FINAL_EVENTS = new Set(["done", "error", "stopped"]);
+/** The server sends a comment every 15 s while a reply is quiet; this much silence means
+ * the connection died without telling us (a phone that slept, a network switch). */
+const STALL_MS = 40_000;
+/** How long to keep trying to reach a reply again before giving up. */
+const RESUME_GIVE_UP_MS = 5 * 60_000;
+
+/** The reply ended a while ago and its events are gone: reload the chat instead. */
+export class ReplyGoneError extends Error {
+  constructor() {
+    super("The reply is no longer streaming.");
+    this.name = "ReplyGoneError";
+  }
+}
+
+type Cursor = { last: number; final: boolean };
+
+/** Reads one text/event-stream response, passing events on and remembering the id of the
+ * last one. Resolves when the response ends; rejects with AbortError if `signal` fires or
+ * the connection goes quiet for too long. */
+async function readStream(
+  res: Response,
+  cursor: Cursor,
+  onEvent: (ev: StreamEvent) => void,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (!res.body) return;
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      void reader.cancel().catch(() => undefined);
+    }, STALL_MS);
+  };
+  const onAbort = () => void reader.cancel().catch(() => undefined);
+  signal?.addEventListener("abort", onAbort);
+  // Back on screen after a while: check at once instead of waiting for the watchdog.
+  let hiddenAt = 0;
+  const onVisible = () => {
+    if (document.visibilityState === "hidden") hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 10_000) {
+      stalled = true;
+      void reader.cancel().catch(() => undefined);
+    }
+  };
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
+  let buffer = "";
+  try {
+    arm();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (done) break;
+      arm();
+      buffer += value;
+      let idx: number;
+      while ((idx = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        const id = /^id: (\d+)$/m.exec(block);
+        if (id) {
+          const n = Number(id[1]);
+          if (n <= cursor.last) continue; // already seen (a replay overlapping)
+          cursor.last = n;
+        }
+        const parsed = parseSseBlock(block);
+        if (parsed) {
+          if (FINAL_EVENTS.has(parsed.event)) cursor.final = true;
+          onEvent(parsed);
+        }
+      }
+    }
+  } catch (err) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (!stalled) throw err; // a broken connection: the caller picks the reply up again
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+  }
+}
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(t);
+      reject(new DOMException("Aborted", "AbortError"));
+    });
+  });
+
+/** Keeps following a reply until it ends, reconnecting after lost connections from the
+ * last event seen. Rejects with ReplyGoneError if the server no longer has it. */
+async function keepFollowing(
+  chatId: string,
+  cursor: Cursor,
+  onEvent: (ev: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const started = Date.now();
+  let wait = 500;
+  while (!cursor.final) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    let res: Response | null = null;
+    try {
+      res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/stream?after=${cursor.last}`, {
+        credentials: "same-origin",
+        headers: { accept: "text/event-stream" },
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      res = null; // offline: try again shortly
+    }
+    if (res?.status === 204) throw new ReplyGoneError();
+    if (res && !res.ok && res.status !== 502 && res.status !== 503 && res.status !== 504)
+      throw new ApiError(res.status, await errorText(res));
+    if (res?.ok) {
+      try {
+        await readStream(res, cursor, onEvent, signal);
+        wait = 500;
+      } catch (err) {
+        if (signal?.aborted) throw err;
+      }
+      if (cursor.final) return;
+      // The server closed the stream without an ending: the reply finished (or was
+      // stopped) between two events we saw. The next request finds out which.
+    }
+    if (Date.now() - started > RESUME_GIVE_UP_MS) throw new ReplyGoneError();
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      await Promise.race([
+        new Promise<void>((r) => window.addEventListener("online", () => r(), { once: true })),
+        sleep(10_000, signal),
+      ]);
+    } else await sleep(wait, signal);
+    wait = Math.min(wait * 2, 8_000);
+  }
+}
+
 export async function streamMessage(
   chatId: string,
   content: string,
@@ -1024,20 +1171,29 @@ export async function streamMessage(
     signal,
   });
   if (!res.ok || !res.body) throw new ApiError(res.status, await errorText(res));
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    let idx: number;
-    while ((idx = buffer.indexOf("\n\n")) >= 0) {
-      const block = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      const parsed = parseSseBlock(block);
-      if (parsed) onEvent(parsed);
-    }
+  const cursor: Cursor = { last: 0, final: false };
+  try {
+    await readStream(res, cursor, onEvent, signal);
+  } catch (err) {
+    if (signal?.aborted) throw err;
   }
+  // The connection dropped mid-reply: the reply carries on at the server; catch up.
+  if (!cursor.final) await keepFollowing(chatId, cursor, onEvent, signal);
+}
+
+/** Follow a reply that is already being written (e.g. after opening its chat again),
+ * from its first event. Aborting `signal` only stops following, not the reply. */
+export async function followReply(
+  chatId: string,
+  onEvent: (ev: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  await keepFollowing(chatId, { last: 0, final: false }, onEvent, signal);
+}
+
+/** Stop the reply being written in a chat; the part written so far is kept. */
+export async function stopReply(chatId: string): Promise<void> {
+  await request<void>("POST", `/api/chats/${encodeURIComponent(chatId)}/stop`);
 }
 
 export function parseSseBlock(block: string): StreamEvent | null {

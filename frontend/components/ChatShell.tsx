@@ -13,7 +13,11 @@ import {
 import {
   api,
   ApiError,
+  followReply,
+  ReplyGoneError,
+  stopReply,
   streamMessage,
+  type StreamEvent,
   voiceApi,
   researchApi,
   type ResearchStatus,
@@ -467,6 +471,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   }, []);
   const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
+  // The chat whose reply is on screen being written (what Stop stops).
+  const streamChatRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -568,6 +574,139 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => clearTimeout(t);
   }, [query]);
 
+  async function refreshActive(chatId: string) {
+    try {
+      const detail = await api.chat(chatId);
+      if (activeIdRef.current !== chatId) return;
+      setActive(detail);
+      setMessages(detail.messages);
+    } catch {
+      // Keep what is on screen; opening the chat again reloads it.
+    }
+  }
+
+  /** What each event of a reply does to the reply being written (draftId) on screen.
+   * Used while sending and when picking a reply up again after a lost connection. */
+  function replyHandler(
+    chatId: string,
+    draftId: number,
+    chunker: SentenceChunker | null,
+    speaker: Speaker | null,
+  ): (ev: StreamEvent) => void {
+    const patchDraft = (fn: (d: Message) => Message) =>
+      setMessages((m) => m.map((x) => (x.id === draftId ? fn(x) : x)));
+    return (ev) => {
+      if (ev.event === "delta") {
+        patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
+        if (chunker) speaker?.say(chunker.push(ev.data.text));
+      }
+      else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null, route: ev.data.route ?? null }));
+      else if (ev.event === "checking") {
+        patchDraft((d) => ({ ...d, checking: true }));
+        setAnnounce("Vero is checking its answer.");
+      } else if (ev.event === "checked")
+        patchDraft((d) => ({ ...d, checking: false, check: ev.data.check, content: ev.data.text }));
+      else if (ev.event === "reasoning")
+        patchDraft((d) => ({ ...d, reasoning: d.reasoning ? `${d.reasoning}\n\n${ev.data.text}` : ev.data.text }));
+      else if (ev.event === "done") {
+        if (chunker) speaker?.say(chunker.flush());
+        patchDraft((d) => ({
+          ...d,
+          id: ev.data.message_id,
+          status: "complete",
+          cost_usd: ev.data.cost_usd,
+          sources: ev.data.sources ?? [],
+        }));
+        setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
+        const b = ev.data.budget;
+        if (b && b.state !== "ok" && b.state !== "off")
+          setNotice(
+            b.state === "over"
+              ? `This month's model budget is used up (${b.percent}%).`
+              : `This month's model spend is at ${b.percent}% of the budget.`,
+          );
+        if (ev.data.graph_proposals?.length) void loadGraph();
+        if (ev.data.memory_proposals?.length) {
+          void loadMemories();
+          setAnnounce("Vero has replied and suggested something to remember. Review it below the reply.");
+        } else if (ev.data.graph_proposals?.length)
+          setAnnounce("Vero has replied and suggested a fact for your knowledge graph. Review it in Knowledge graph.");
+        else setAnnounce("Vero has replied.");
+      } else if (ev.event === "stopped") {
+        patchDraft((d) => ({ ...d, status: "stopped" }));
+        setAnnounce("The reply was stopped.");
+      } else if (ev.event === "error") {
+        patchDraft((d) => ({ ...d, status: "error" }));
+        setError(ev.data.message);
+        setAnnounce("The reply failed.");
+      } else if (ev.event === "compacting") {
+        setCompacting(true);
+        setAnnounce("This chat is long. Summarising the earlier messages first.");
+      } else if (ev.event === "compacted") {
+        setCompacting(false);
+        setActive((a) => (a ? { ...a, summary: ev.data.summary, summary_upto_id: ev.data.summary_upto_id } : a));
+      } else if (ev.event === "notice") {
+        setCompacting(false);
+        setNotice(ev.data.message);
+      } else if (ev.event === "tool_start") {
+        patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
+      } else if (ev.event === "tool_end") {
+        const made = typeof ev.data.output === "string" && ev.data.status === "done" ? ARTIFACT_REF.exec(ev.data.output) : null;
+        if (made && chatId) {
+          setOpenArtifact(made[1]);
+          setArtifactRefresh((n) => n + 1);
+          void loadArtifacts(chatId);
+        }
+        patchDraft((d) => ({
+          ...d,
+          tool_steps: (d.tool_steps ?? []).map((s) =>
+            s.id === ev.data.id ? { ...s, status: ev.data.status, output: ev.data.output } : s,
+          ),
+        }));
+      } else if (ev.event === "approval") {
+        setApprovals((a) => [...a, ev.data]);
+        setAnnounce(`Vero needs your approval: ${toolLabel(ev.data.tool)}.`);
+      } else if (ev.event === "approval_done") {
+        setApprovals((a) => a.filter((x) => x.approval_id !== ev.data.approval_id));
+      }
+    };
+  }
+
+  /** Stop the reply: the server keeps what was written so far. */
+  function stopReplying() {
+    const id = streamChatRef.current;
+    abortRef.current?.abort();
+    if (id) void stopReply(id).catch(() => undefined).finally(() => void refreshActive(id));
+  }
+
+  /** Opening a chat whose reply is still being written: follow it from the start. */
+  async function attachReply(chatId: string, model: string) {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    streamChatRef.current = chatId;
+    setSending(true);
+    tempIdRef.current -= 1;
+    const draft: Message = {
+      id: tempIdRef.current, seq: 0, role: "assistant", content: "", model,
+      status: "streaming", cost_usd: null, created_at: new Date().toISOString(),
+    };
+    setMessages((m) => [...m, draft]);
+    try {
+      await followReply(chatId, replyHandler(chatId, draft.id, null, null), ctrl.signal);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError" && !(err instanceof ReplyGoneError))
+        setError(err instanceof ApiError ? err.message : "Lost the reply; reopen the chat to see it.");
+    } finally {
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+        streamChatRef.current = null;
+        setSending(false);
+        setApprovals([]);
+      }
+    }
+    if (!ctrl.signal.aborted) await refreshActive(chatId);
+  }
+
   async function openChat(id: string) {
     abortRef.current?.abort();
     setSidebarOpen(false);
@@ -582,6 +721,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setNotice(null);
     setModel(detail.model);
     void loadMemories(); // suggestions may have arrived from another tab or device
+    // A reply still being written (started here earlier, or on another device): show it.
+    if (detail.streaming) void attachReply(id, detail.model);
   }
 
   /** Opens what a notification points at: a chat, or the tasks or watchers panel. */
@@ -709,8 +850,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   async function ensureChat(): Promise<string> {
     if (activeId) return activeId;
     const chat = await api.createChat({
-      // A private chat takes only a local model; the server picks one if this isn't.
-      ...(!privateNew || localModels.includes(model) ? { model } : {}),
+      // A private chat takes only a local model; the server picks one if this isn't,
+      // and also while the model list is still loading (sent straight after sign-in).
+      ...(model && (!privateNew || localModels.includes(model)) ? { model } : {}),
       ...(presetId ? { preset_id: presetId } : {}),
       ...(temporary ? { temporary: true } : {}),
       ...(privateNew ? { private: true } : {}),
@@ -892,17 +1034,6 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
-  async function refreshActive(chatId: string) {
-    try {
-      const detail = await api.chat(chatId);
-      if (activeIdRef.current !== chatId) return;
-      setActive(detail);
-      setMessages(detail.messages);
-    } catch {
-      // Keep what is on screen; opening the chat again reloads it.
-    }
-  }
-
   async function runTurn(opts: {
     content: string;
     attachments: AttachmentRef[];
@@ -938,8 +1069,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       setMessages([...opts.keep, ...(opts.target.kind === "retry" ? [] : [userMsg]), draft]);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      const patchDraft = (fn: (d: Message) => Message) =>
-        setMessages((m) => m.map((x) => (x.id === draft.id ? fn(x) : x)));
+      streamChatRef.current = chatId;
       // Read the reply aloud sentence by sentence while it is still being written.
       const speaker = isPrivate && voice?.tts === "server" ? null : speakerRef.current;
       const chunker = speaker && (opts.speak || readAloud) ? new SentenceChunker() : null;
@@ -949,78 +1079,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         chatId,
         opts.content,
         model,
-        (ev) => {
-          if (ev.event === "delta") {
-            patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
-            if (chunker) speaker?.say(chunker.push(ev.data.text));
-          }
-          else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null, route: ev.data.route ?? null }));
-          else if (ev.event === "checking") {
-            patchDraft((d) => ({ ...d, checking: true }));
-            setAnnounce("Vero is checking its answer.");
-          } else if (ev.event === "checked")
-            patchDraft((d) => ({ ...d, checking: false, check: ev.data.check, content: ev.data.text }));
-          else if (ev.event === "reasoning")
-            patchDraft((d) => ({ ...d, reasoning: d.reasoning ? `${d.reasoning}\n\n${ev.data.text}` : ev.data.text }));
-          else if (ev.event === "done") {
-            if (chunker) speaker?.say(chunker.flush());
-            patchDraft((d) => ({
-              ...d,
-              id: ev.data.message_id,
-              status: "complete",
-              cost_usd: ev.data.cost_usd,
-              sources: ev.data.sources ?? [],
-            }));
-            setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
-            const b = ev.data.budget;
-            if (b && b.state !== "ok" && b.state !== "off")
-              setNotice(
-                b.state === "over"
-                  ? `This month's model budget is used up (${b.percent}%).`
-                  : `This month's model spend is at ${b.percent}% of the budget.`,
-              );
-            if (ev.data.graph_proposals?.length) void loadGraph();
-            if (ev.data.memory_proposals?.length) {
-              void loadMemories();
-              setAnnounce("Vero has replied and suggested something to remember. Review it below the reply.");
-            } else if (ev.data.graph_proposals?.length)
-              setAnnounce("Vero has replied and suggested a fact for your knowledge graph. Review it in Knowledge graph.");
-            else setAnnounce("Vero has replied.");
-          } else if (ev.event === "error") {
-            patchDraft((d) => ({ ...d, status: "error" }));
-            setError(ev.data.message);
-            setAnnounce("The reply failed.");
-          } else if (ev.event === "compacting") {
-            setCompacting(true);
-            setAnnounce("This chat is long. Summarising the earlier messages first.");
-          } else if (ev.event === "compacted") {
-            setCompacting(false);
-            setActive((a) => (a ? { ...a, summary: ev.data.summary, summary_upto_id: ev.data.summary_upto_id } : a));
-          } else if (ev.event === "notice") {
-            setCompacting(false);
-            setNotice(ev.data.message);
-          } else if (ev.event === "tool_start") {
-            patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
-          } else if (ev.event === "tool_end") {
-            const made = typeof ev.data.output === "string" && ev.data.status === "done" ? ARTIFACT_REF.exec(ev.data.output) : null;
-            if (made && chatId) {
-              setOpenArtifact(made[1]);
-              setArtifactRefresh((n) => n + 1);
-              void loadArtifacts(chatId);
-            }
-            patchDraft((d) => ({
-              ...d,
-              tool_steps: (d.tool_steps ?? []).map((s) =>
-                s.id === ev.data.id ? { ...s, status: ev.data.status, output: ev.data.output } : s,
-              ),
-            }));
-          } else if (ev.event === "approval") {
-            setApprovals((a) => [...a, ev.data]);
-            setAnnounce(`Vero needs your approval: ${toolLabel(ev.data.tool)}.`);
-          } else if (ev.event === "approval_done") {
-            setApprovals((a) => a.filter((x) => x.approval_id !== ev.data.approval_id));
-          }
-        },
+        replyHandler(chatId, draft.id, chunker, speaker),
         ctrl.signal,
         opts.attachments.map((a) => a.id),
         opts.target,
@@ -1030,7 +1089,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       await loadChats();
       if (isNew && !temporary) void pollTitle(chatId);
     } catch (err) {
-      if ((err as Error).name === "AbortError") {
+      if (err instanceof ReplyGoneError) {
+        // The reply ended while we were away; the reload below shows it.
+      } else if ((err as Error).name === "AbortError") {
         aborted = true;
         setMessages((m) => m.map((x) => (x.status === "streaming" ? { ...x, status: "stopped" } : x)));
       } else {
@@ -1039,6 +1100,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       }
     } finally {
       abortRef.current = null;
+      streamChatRef.current = null;
       setSending(false);
       setCompacting(false);
       setApprovals([]);
@@ -1124,7 +1186,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
     if (e.key === "Escape" && sending) {
       e.preventDefault();
-      abortRef.current?.abort();
+      stopReplying();
       return;
     }
     if (isSendKey(e)) {
@@ -2061,7 +2123,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   onTranscript={(t) => void sendSpoken(t)}
                   onInterrupt={() => {
                     stopSpeaking();
-                    abortRef.current?.abort();
+                    stopReplying();
                   }}
                   onError={(m) => setError(m)}
                 />
@@ -2074,7 +2136,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               {sending ? (
                 <button
                   type="button"
-                  onClick={() => abortRef.current?.abort()}
+                  onClick={stopReplying}
                   aria-label="Stop"
                   title="Stop (Esc)"
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"

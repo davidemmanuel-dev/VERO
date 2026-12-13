@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -43,6 +43,7 @@ from vero.services.chat import (
     get_owned_conversation,
 )
 from vero.services.compaction import summary_info
+from vero.services.replies import ReplyHub, ReplyJob
 from vero.services.search import search_chats
 from vero.services.temporary import erase_conversation
 
@@ -149,7 +150,10 @@ def create_chat(
 
 @router.get("/chats/{cid}", response_model=ChatDetailOut)
 def get_chat(
-    cid: str, user: User = Depends(current_user), db: Session = Depends(get_db)
+    cid: str,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
 ) -> ChatDetailOut:
     conv = _owned(db, user, cid)
     msgs = list(
@@ -175,6 +179,7 @@ def get_chat(
         summary=summary,
         summary_upto_id=upto,
         forked_from_title=parent_title,
+        streaming=_hub(request).running(user.id, conv.id),
         messages=[
             MessageOut(
                 id=m.id,
@@ -256,8 +261,36 @@ def research_status(request: Request, _user: User = Depends(current_user)) -> di
     }
 
 
-def _sse(event: dict[str, Any]) -> str:
-    return f"event: {event['event']}\ndata: {json.dumps(event['data'])}\n\n"
+def _sse(event: dict[str, Any], seq: int | None = None) -> str:
+    head = f"id: {seq}\n" if seq is not None else ""
+    return f"{head}event: {event['event']}\ndata: {json.dumps(event['data'])}\n\n"
+
+
+def _hub(request: Request) -> ReplyHub:
+    hub: ReplyHub = request.app.state.replies
+    return hub
+
+
+SSE_HEADERS = {
+    # no-transform: stops proxies (including Next.js gzip) from buffering the stream.
+    "cache-control": "no-store, no-transform",
+    "x-accel-buffering": "no",
+}
+
+
+def _follow_response(request: Request, job: ReplyJob, after: int) -> StreamingResponse:
+    """Stream a reply's events after number `after`. Closing this connection only stops
+    following: the reply carries on (POST .../stop ends it)."""
+
+    async def body_iter() -> AsyncIterator[str]:
+        async for item in _hub(request).follow(job, after):
+            if item is None:
+                yield ": ping\n\n"  # keeps idle connections (and proxies) open
+            else:
+                seq, ev = item
+                yield _sse(ev, seq)
+
+    return StreamingResponse(body_iter(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 @router.post("/chats/{cid}/messages")
@@ -330,19 +363,39 @@ async def _turn_response(
     except ConversationBusyError:
         raise HTTPException(409, "A reply is already being generated for this chat") from None
 
-    async def body_iter() -> AsyncIterator[str]:
-        async for ev in events:
-            yield _sse(ev)
+    # The reply runs on its own: a dropped connection can pick it up again with
+    # GET /chats/{cid}/stream?after=<last event id>.
+    job = _hub(request).start(user.id, cid, events)
+    return _follow_response(request, job, 0)
 
-    return StreamingResponse(
-        body_iter(),
-        media_type="text/event-stream",
-        headers={
-            # no-transform: stops proxies (including Next.js gzip) from buffering the stream.
-            "cache-control": "no-store, no-transform",
-            "x-accel-buffering": "no",
-        },
-    )
+
+@router.get("/chats/{cid}/stream", response_model=None)
+def follow_reply(
+    cid: str,
+    request: Request,
+    after: int = Query(default=0, ge=0),
+    last_event_id: str | None = Header(default=None),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse | Response:
+    """Pick up a reply again after a lost connection: every event after `after` (or the
+    Last-Event-ID header), then the rest as it comes. 204 when there is no reply in this
+    chat to follow (it ended more than a few minutes ago, or never started)."""
+    _owned(db, user, cid)
+    job = _hub(request).get(user.id, cid)
+    if job is None:
+        return Response(status_code=204)
+    if last_event_id and last_event_id.isdigit():
+        after = max(after, int(last_event_id))
+    return _follow_response(request, job, after)
+
+
+@router.post("/chats/{cid}/stop", status_code=204)
+async def stop_reply(cid: str, request: Request, user: User = Depends(current_user)) -> None:
+    """Stop the reply being written in this chat. The part written so far is kept."""
+    with request.app.state.db.session() as db:
+        _owned(db, user, cid)
+    await _hub(request).stop(user.id, cid)
 
 
 @router.post("/chats/{cid}/branch", response_model=ChatDetailOut)
@@ -363,7 +416,7 @@ def select_branch(
     except ConversationBusyError:
         raise HTTPException(409, "Wait until the reply has finished") from None
     db.expire_all()
-    return get_chat(cid, user, db)
+    return get_chat(cid, request, user, db)
 
 
 @router.post("/chats/{cid}/fork", response_model=ChatOut, status_code=201)
