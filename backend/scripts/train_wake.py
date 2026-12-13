@@ -218,18 +218,29 @@ def train(a: argparse.Namespace) -> None:
     x = torch.tensor(np.concatenate([d["x"] for d in data]))
     y = torch.tensor(np.concatenate([d["y"] for d in data]))
     model = nn.Sequential(
-        nn.Flatten(), nn.Linear(FEATURES * EMB, 128), nn.LayerNorm(128), nn.ReLU(),
-        nn.Linear(128, 128), nn.LayerNorm(128), nn.ReLU(), nn.Linear(128, 1), nn.Sigmoid(),
+        nn.Flatten(), nn.Dropout(a.dropout / 2), nn.Linear(FEATURES * EMB, 128), nn.LayerNorm(128),
+        nn.ReLU(), nn.Dropout(a.dropout), nn.Linear(128, 128), nn.LayerNorm(128), nn.ReLU(),
+        nn.Dropout(a.dropout), nn.Linear(128, 1), nn.Sigmoid(),
     )  # fmt: skip
-    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-3)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=a.weight_decay)
     pos = int(y.sum())
     print(f"{pos} positive, {len(y) - pos} negative windows")
     # Missing a wake costs a repeat; waking for nothing is worse: negatives weigh more.
     w_neg = a.neg_weight * pos / max(1, len(y) - pos)
     steps = a.epochs * (len(y) // a.batch_size)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, 2e-3, total_steps=steps)
+    # Hard negatives: after half the epochs, negatives the model still scores high weigh
+    # more (re-checked each epoch), so near-misses like "hey hero" are pushed down.
+    hard = torch.ones(len(y))
     model.train()
     for epoch in range(a.epochs):
+        if a.mine and epoch >= a.epochs // 2:
+            model.eval()
+            with torch.no_grad():
+                p_all = torch.cat([model(x[i : i + 8192]).squeeze(1) for i in range(0, len(y), 8192)])
+            model.train()
+            hard = torch.where((y == 0) & (p_all > 0.05), a.mine, 1.0)
+            print(f"  {int((hard > 1).sum())} hard negatives")
         perm = torch.randperm(len(y))
         total = 0.0
         for i in range(0, len(y) - a.batch_size + 1, a.batch_size):
@@ -237,7 +248,7 @@ def train(a: argparse.Namespace) -> None:
             p = model(x[idx]).squeeze(1)
             t = y[idx]
             loss = nn.functional.binary_cross_entropy(p, t, reduction="none")
-            loss = (loss * torch.where(t > 0, 1.0, w_neg)).mean()
+            loss = (loss * torch.where(t > 0, 1.0, w_neg) * hard[idx]).mean()
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -326,6 +337,9 @@ def main() -> None:
     t.add_argument("--epochs", type=int, default=30)
     t.add_argument("--batch-size", type=int, default=512)
     t.add_argument("--neg-weight", type=float, default=4.0)
+    t.add_argument("--dropout", type=float, default=0.3)
+    t.add_argument("--weight-decay", type=float, default=1e-2)
+    t.add_argument("--mine", type=float, default=10.0, help="weight of hard negatives; 0: off")
     t.add_argument("--seed", type=int, default=0)
     e = sub.add_parser("evaluate")
     e.add_argument("--model", required=True)
