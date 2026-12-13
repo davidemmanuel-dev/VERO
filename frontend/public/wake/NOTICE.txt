@@ -1,0 +1,9 @@
+Feature models for the on-device "Hey Vero" detector.
+
+melspectrogram.onnx  sha256 ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f
+embedding_model.onnx sha256 70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f
+
+From openWakeWord v0.5.1 (https://github.com/dscripka/openWakeWord, Apache-2.0); the
+embedding model is a port of Google's speech_embedding (Apache-2.0). Served from Vero's
+own origin; the browser never fetches them from anywhere else. Your own "Hey Vero" model
+is not here: it lives in the server's data directory (see docs/hey-vero.md).

@@ -30,9 +30,9 @@ export function encodeWav(samples: Float32Array, rate = TARGET_RATE): Blob {
   return new Blob([buf], { type: "audio/wav" });
 }
 
-function downsample(input: Float32Array, from: number): Float32Array {
-  if (from === TARGET_RATE) return input;
-  const ratio = from / TARGET_RATE;
+export function downsample(input: Float32Array, from: number, to = TARGET_RATE): Float32Array {
+  if (from === to) return input;
+  const ratio = from / to;
   const out = new Float32Array(Math.floor(input.length / ratio));
   for (let i = 0; i < out.length; i++) {
     const start = Math.floor(i * ratio);

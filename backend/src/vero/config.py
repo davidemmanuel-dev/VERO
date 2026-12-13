@@ -182,6 +182,9 @@ class Settings(BaseSettings):
     voice_tts_voice: str = "alloy"
     voice_tts_api_key: SecretStr | None = None
     voice_max_seconds: int = Field(default=120, ge=5, le=600)
+    # "Hey Vero": your trained openWakeWord model (.onnx). Unset: <data_dir>/hey_vero.onnx if
+    # it exists. Detection runs in the browser; this file is only sent to signed-in users.
+    voice_wake_model: Path | None = None
     # Notifications by email: an SMTP server you control or trust (only ever sends to the
     # address each user verified with a code). Off unless host and from are set.
     smtp_host: str | None = None
@@ -337,6 +340,10 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite:///{(self.data_dir / 'vero.db').resolve().as_posix()}"
+
+    @property
+    def wake_model_path(self) -> Path:
+        return (self.voice_wake_model or self.data_dir / "hey_vero.onnx").resolve()
 
     @property
     def resolved_backup_dir(self) -> Path:

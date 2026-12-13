@@ -62,6 +62,7 @@ import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import ArtifactPanel, { ARTIFACT_REF } from "./ArtifactPanel";
 import VoiceControls from "./VoiceControls";
 import CallScreen from "./CallScreen";
+import { WakeListener, chime, heardVero } from "@/lib/wake";
 import { SentenceChunker, Speaker } from "@/lib/voice";
 import Orb from "./Orb";
 import {
@@ -365,10 +366,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const stopSpeaking = useCallback(() => speakerRef.current?.stop(), []);
   // Call Vero: the full-screen hands-free call. "started": begun by a tap, so sound and the
   // microphone may start (a home-screen shortcut opens it and asks for that tap).
-  const [call, setCall] = useState<{ open: boolean; started: boolean }>({ open: false, started: false });
+  // "wake": started by "Hey Vero" (it then hangs up by itself after a quiet spell).
+  const [call, setCall] = useState({ open: false, started: false, wake: false });
   const startCall = useCallback(() => {
     speakerRef.current?.unlock(); // a tap: the browser allows sound now
-    setCall({ open: true, started: true });
+    setCall({ open: true, started: true, wake: false });
   }, []);
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -376,7 +378,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     url.searchParams.delete("call");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setCall({ open: true, started: false });
+    setCall({ open: true, started: false, wake: false });
   }, []);
   // Deep Research: the composer's Research switch, when the server offers it.
   const [research, setResearch] = useState<ResearchStatus | null>(null);
@@ -1265,6 +1267,69 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const empty = messages.length === 0;
   const isTemporary = active ? active.temporary : temporary;
   const isPrivate = active ? !!active.private : privateNew;
+
+  // "Hey Vero": off until switched on, on this browser tab only (kept across reloads of the
+  // tab, never across devices). While on, and no call is open, the on-device detector listens
+  // (see lib/wake.ts); a hidden tab, a Private chat or an open call stops it.
+  const wakeAvailable = !!(voice?.wake && voice.stt && voice.tts !== "off" && !isPrivate);
+  const [wakeOn, setWakeOn] = useState(false);
+  const [wakeListening, setWakeListening] = useState(false);
+  const [pageVisible, setPageVisible] = useState(true);
+  const wakeRef = useRef<WakeListener | null>(null);
+  const confirming = useRef(false);
+  const speakingNow = useRef(false); // Vero's own voice never wakes it
+  useEffect(() => {
+    speakingNow.current = speaking;
+  }, [speaking]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (sessionStorage.getItem("vero.wake") === "on") setWakeOn(true);
+    const vis = () => setPageVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", vis);
+    return () => document.removeEventListener("visibilitychange", vis);
+  }, []);
+  const toggleWake = useCallback((on: boolean) => {
+    if (on) speakerRef.current?.unlock(); // a tap: Vero may speak when it wakes later
+    sessionStorage.setItem("vero.wake", on ? "on" : "off");
+    setWakeOn(on);
+  }, []);
+  useEffect(() => {
+    const want = wakeOn && wakeAvailable && !call.open && pageVisible;
+    if (!want) {
+      wakeRef.current?.stop();
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setWakeListening(false);
+      return;
+    }
+    wakeRef.current ??= new WakeListener({
+      onWake: (clip) => {
+        if (confirming.current || speakingNow.current) return;
+        confirming.current = true;
+        // Only now does audio leave the device: these two seconds, to check "Vero" was said.
+        voiceApi
+          .transcribe(clip, { partial: true })
+          .then(({ text }) => {
+            if (!heardVero(text)) return;
+            chime();
+            speakerRef.current?.unlock();
+            setCall({ open: true, started: true, wake: true });
+          })
+          .catch(() => undefined)
+          .finally(() => (confirming.current = false));
+      },
+      onError: (m) => {
+        setError(m);
+        setWakeOn(false);
+        sessionStorage.setItem("vero.wake", "off");
+      },
+    });
+    let live = true;
+    void wakeRef.current.start().then((ok) => live && setWakeListening(ok));
+    return () => {
+      live = false;
+    };
+  }, [wakeOn, wakeAvailable, call.open, pageVisible]);
+  useEffect(() => () => wakeRef.current?.stop(), []);
   const initial = (user.username[0] ?? "?").toUpperCase();
   const navBtn =
     "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white";
@@ -2206,6 +2271,23 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   </svg>
                 </button>
               )}
+              {wakeAvailable && (
+                <button
+                  type="button"
+                  aria-pressed={wakeOn}
+                  onClick={() => toggleWake(!wakeOn)}
+                  aria-label="Hey Vero"
+                  title={
+                    wakeOn
+                      ? "Listening for “Hey Vero” on this device. Tap to stop."
+                      : "Hey Vero: say it and a call starts, no tap needed. Listens on this device only; nothing is sent until it hears the wake word."
+                  }
+                  className={`vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-sm ${wakeOn ? "text-violet-200" : "text-zinc-300"}`}
+                >
+                  <span aria-hidden="true" className={`h-2 w-2 rounded-full ${wakeOn ? "bg-violet-400" : "bg-zinc-500"}`} />
+                  <span className="hidden sm:inline">Hey Vero</span>
+                </button>
+              )}
               {voice?.stt && !isPrivate && !call.open && (
                 <VoiceControls
                   status={voice}
@@ -2388,6 +2470,23 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           </div>
         </div>
       )}
+      {wakeOn && wakeListening && !call.open && (
+        <div
+          role="status"
+          data-testid="wake-pill"
+          className="fixed left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-violet-400/30 bg-zinc-900/90 py-1 pl-3 pr-1 text-xs text-violet-100 shadow-lg backdrop-blur"
+        >
+          <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-violet-400 motion-reduce:animate-none" />
+          Listening for “Hey Vero”
+          <button
+            type="button"
+            onClick={() => toggleWake(false)}
+            className="rounded-full px-2 py-0.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+          >
+            Stop
+          </button>
+        </div>
+      )}
       {call.open && voice?.stt && (
         <CallScreen
           status={voice}
@@ -2404,7 +2503,8 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             stopSpeaking();
             stopReplying();
           }}
-          onEnd={() => setCall({ open: false, started: false })}
+          onEnd={() => setCall({ open: false, started: false, wake: false })}
+          idleEnd={call.wake ? 20 : undefined}
         />
       )}
       {shareOpen && active && (
