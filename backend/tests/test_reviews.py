@@ -120,9 +120,11 @@ def test_the_facts_come_from_the_database(app: FastAPI, owner: TestClient) -> No
         },
     )
     assert r.status_code == 201, r.text
+    owner.post("/api/follow-ups", json={"who": "Ada", "what": "the quote"})
     now = datetime.now(UTC)
     with app.state.db.session() as db:
         facts = reviews.gather(db, uid, now - timedelta(days=1), now, "UTC")
+    assert "Waiting on other people: 1\n- Ada: the quote (0 days)" in facts
     assert "Chats active in this period: 1\n- Planning the garden" in facts
     assert "Secret temp chat" not in facts and "Old chat" not in facts and "Scheduled:" not in facts
     assert "To-dos finished: 1\n- Buy seeds" in facts

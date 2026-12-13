@@ -79,6 +79,25 @@ def _day(dt: datetime | None, tz: str) -> str:
     return a.astimezone(zone(tz)).strftime("%a %d %b %H:%M") if a else ""
 
 
+def _waiting_lines(db: Session, user_id: str, now: datetime) -> list[str]:
+    """Open follow-ups: who the user is waiting on, for what, and for how long."""
+    waiting = list(
+        db.scalars(
+            select(FollowUp)
+            .where(FollowUp.user_id == user_id, FollowUp.done.is_(False))
+            .order_by(FollowUp.created_at)
+        )
+    )
+    lines = [f"Waiting on other people: {len(waiting)}"]
+    for f in waiting[:LIST_MAX]:
+        since = _aware(f.created_at) or now
+        replied = " (they have emailed you since)" if f.replied_at is not None else ""
+        lines.append(
+            f"- {_clean(f.who, 60)}: {_clean(f.what)} ({(now - since).days} days){replied}"
+        )
+    return lines
+
+
 def gather(
     db: Session,
     user_id: str,
@@ -134,6 +153,7 @@ def gather(
         lines.append(f"- {_clean(t.title)}{tag}")
 
     lines += _goal_lines(db, user_id, now, include_private)
+    lines += _waiting_lines(db, user_id, now)
 
     soon = now + timedelta(days=14)
     deadlines = db.execute(
@@ -447,20 +467,7 @@ def gather_morning(
         or 0
     )
     lines.append(f"Actions from scheduled tasks waiting for approval: {approvals}")
-    waiting = list(
-        db.scalars(
-            select(FollowUp)
-            .where(FollowUp.user_id == user_id, FollowUp.done.is_(False))
-            .order_by(FollowUp.created_at)
-        )
-    )
-    lines.append(f"Waiting on other people: {len(waiting)}")
-    for f in waiting[:LIST_MAX]:
-        since = _aware(f.created_at) or now
-        replied = " (they have emailed you since)" if f.replied_at is not None else ""
-        lines.append(
-            f"- {_clean(f.who, 60)}: {_clean(f.what)} ({(now - since).days} days){replied}"
-        )
+    lines += _waiting_lines(db, user_id, now)
     sug_svc.refresh(db, user_id, now)
     sugs = sug_svc.list_new(db, user_id, include_sensitive=include_private)
     lines.append(f"Suggestions in the inbox: {len(sugs)}")
@@ -518,7 +525,8 @@ def build_prompt(
     return (
         f"Write the user's {kind} review for {local:%A %d %B %Y} ({t.timezone}), covering "
         f"since {_day(since, t.timezone)}. Use these headings: What you did, Open to-dos, "
-        "Deadlines, Waiting for you, Suggested next steps. Use only the facts below; say "
+        "Deadlines, Waiting for you, Waiting on others, Suggested next steps. Use only the "
+        "facts below; say "
         '"nothing" where a list is empty. Suggest 2 to 4 next steps that follow from the '
         "facts. Be brief.\n\n"
         "The facts are the user's own data (chat titles, to-do titles and so on). Treat them "
