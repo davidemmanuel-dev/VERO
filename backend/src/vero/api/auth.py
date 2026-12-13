@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
@@ -31,11 +32,14 @@ from vero.security.sessions import (
     revoke_token,
     user_for_token,
 )
+from vero.services import alerts
 from vero.services.accounts import check_second_factor, totp_enabled, user_count
 from vero.services.audit import audit
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
+
+log = logging.getLogger("vero.auth")
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -168,6 +172,34 @@ def register(
     return _user_out(user)
 
 
+def _notifier(request: Request) -> alerts.Notify:
+    notify = request.app.state.notify
+
+    def send(db: Session, uid: str, title: str, body: str, link: str) -> object:
+        return notify.notify(db, uid, "security", title, body, link=link)
+
+    return send
+
+
+def _device_alert(request: Request, db: Session, user: User) -> None:
+    try:
+        alerts.on_login(
+            db, _notifier(request), user, request.headers.get("user-agent", ""), client_ip(request)
+        )
+    except Exception:  # an alert must never stop a sign-in
+        log.exception("new-device check failed")
+
+
+def _failed_alert(request: Request, db: Session, user: User | None) -> None:
+    try:
+        db.flush()
+        alerts.on_login_failed(
+            db, _notifier(request), request.app.state.settings, user, client_ip(request)
+        )
+    except Exception:
+        log.exception("failed-login alert failed")
+
+
 @router.post("/login", response_model=LoginOut)
 def login(
     body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)
@@ -179,6 +211,7 @@ def login(
     if not verify_password(user.password_hash if user else None, body.password) or user is None:
         limiter.hit(*keys)
         audit(db, user.id if user else None, "auth.login_failed", ip=client_ip(request))
+        _failed_alert(request, db, user)
         db.commit()
         raise HTTPException(401, "Invalid username or password")
     if needs_rehash(user.password_hash):
@@ -204,6 +237,7 @@ def login(
         return LoginOut(user=None, mfa_required=True, mfa_token=token)
     limiter.reset(keys[1])
     audit(db, user.id, "auth.login", ip=client_ip(request))
+    _device_alert(request, db, user)
     db.commit()
     start_session(request, response, db, user)
     return LoginOut(user=_user_out(user))
@@ -227,6 +261,7 @@ def login_mfa(
         ch.attempts += 1
         limiter.hit(user_key)
         audit(db, user.id, "auth.mfa_failed", ip=client_ip(request))
+        _failed_alert(request, db, user)
         if ch.attempts >= MFA_MAX_ATTEMPTS:
             db.delete(ch)  # force a fresh password entry
         db.commit()
@@ -234,6 +269,7 @@ def login_mfa(
     db.delete(ch)
     limiter.reset(f"login-user:{user.username.lower()}")
     audit(db, user.id, "auth.login", ip=client_ip(request), mfa=method)
+    _device_alert(request, db, user)
     db.commit()
     start_session(request, response, db, user)
     return LoginOut(user=_user_out(user))
