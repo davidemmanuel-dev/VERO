@@ -855,6 +855,29 @@ shell tools. Vero disables all of that explicitly:
   older task and Gmail tests now expect the stricter result (blocked, not queued). E2E
   (`e2e/security.spec.ts`).
 
+- ✅ (Ops 5) **Audit log viewer and security alerts** (`services/alerts.py`, Settings →
+  Audit log, `GET /api/security/audit?group=`). The viewer groups entries into sign-ins,
+  approvals, connections, settings and alerts; the owner and admins see every entry, others
+  only their own. Alerts go to the security notification (in the app, plus the person's
+  chosen push, email or Telegram channels) and are written to the audit log:
+  - **New device** (`alert.new_device`): a successful sign-in from a browser and system not
+    seen before for that account. The device is a label from a fixed list ("Firefox on
+    Linux"), never the raw User-Agent, so the header can't inject text into the alert. The
+    first device of an account is recorded silently.
+  - **Repeated failed sign-ins** (`alert.failed_logins`): wrong passwords or 2FA codes
+    reaching `VERO_ALERT_FAILED_LOGINS` (default 5, never above the rate-limit) in 15
+    minutes, once per burst; for an existing account the person and the owner/admins are
+    told, for names that don't exist (counted by IP) the owner/admins.
+  - **Unusual spend** (`alert.unusual_spend`): today's model spend above
+    `VERO_ALERT_SPEND_FACTOR` (3×) the 14-day daily average and at least
+    `VERO_ALERT_SPEND_MIN_USD` ($1); once a day, to the owner and admins. Checked after
+    every paid model call. A failing alert never breaks a sign-in or a reply.
+  *Tests (`tests/test_alerts.py`, 7):* device labels from the fixed list, first device
+  silent then a new one alerts (label stored, not the header), five failures alert once,
+  unknown names alert the owner, spend under the floor silent then over it alerts once a
+  day, normal spend silent, the audit view (newest first, paging, groups, members see only
+  their own). E2E (`e2e/security.spec.ts`).
+
 - ✅ (Ops 4) **Private chats.** A per-chat switch, chosen when the chat starts and fixed
   after. A private chat is answered only by a model on an endpoint the operator marked
   `local: true`; the config refuses that flag unless the address is loopback, private or
@@ -996,6 +1019,10 @@ shell tools. Vero disables all of that explicitly:
   before revocation would still work at the service until it expires there (Google's is
   revoked at Google; Notion integration tokens can only be revoked in Notion's settings).
   Expiry warnings are not sent yet: the list shows the date.
+- Alerts: a new device is judged by browser and system only, so a second laptop with the
+  same browser and system is not "new", and a spoofed User-Agent can look familiar. Alerts
+  can't be tuned per person, and the spend alert compares with the server's own history,
+  so the first two weeks have a thin baseline.
 - Injection detector: pattern-based, so a determined attacker can phrase around it (it is a
   tripwire on top of the other layers, which still apply when it misses: untrusted-content
   wrapping, approval of every protected action, queueing when nobody watches). It can also

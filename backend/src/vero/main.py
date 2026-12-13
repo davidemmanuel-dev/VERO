@@ -55,6 +55,7 @@ from vero.security.csrf import CSRFMiddleware
 from vero.security.headers import SecurityHeadersMiddleware
 from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
+from vero.services import alerts
 from vero.services.accounts import issue_setup_token
 from vero.services.audit import audit
 from vero.services.chat import ChatService
@@ -134,6 +135,21 @@ def _budget_alert(notify: NotifyService) -> Callable[[Session, str, Budget], Non
         audit(db, None, f"budget.{state}", spent_usd=round(b.spent, 2), cap_usd=b.cap)
 
     return alert
+
+
+def _spend_alert(notify: NotifyService, settings: Settings) -> Callable[[Session], None]:
+    """After each recorded call: tell the owner and admins when today's spend is unusual."""
+
+    def check(db: Session) -> None:
+        alerts.check_spend(
+            db,
+            lambda d, uid, title, body, link: notify.notify(
+                d, uid, "security", title, body, link=link
+            ),
+            settings,
+        )
+
+    return check
 
 
 def create_app(
@@ -217,6 +233,7 @@ def create_app(
     app.state.tasks.notifier = app.state.notify
     app.state.watchers.notifier = app.state.notify
     app.state.meter.on_threshold = _budget_alert(app.state.notify)
+    app.state.meter.on_recorded = _spend_alert(app.state.notify, settings)
     # Stored in the DB: limits survive restarts and are shared across API processes.
     app.state.login_limiter = DbRateLimiter(
         db, settings.login_max_attempts, settings.login_window_seconds

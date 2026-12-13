@@ -213,6 +213,12 @@ class Settings(BaseSettings):
     # How long a connection's credential (Google, Notion, Telegram, MCP sign-ins) works
     # before the person must connect again. 0: no expiry.
     connection_max_days: int = Field(default=180, ge=0, le=3650)
+    # Security alerts (services/alerts.py). Failed sign-ins within 15 minutes before the
+    # person and the owner are told (0: off); today's spend above this many times an
+    # average day of the last two weeks, and at least alert_spend_min_usd (0: off).
+    alert_failed_logins: int = Field(default=5, ge=0, le=100)
+    alert_spend_factor: float = Field(default=3.0, ge=0, le=100)
+    alert_spend_min_usd: float = Field(default=1.0, ge=0)
     # Telegram bot (chat with Vero from Telegram). Off unless both are set; the secret
     # (32+ letters, digits, _ or -) is what Telegram sends back on every webhook call.
     telegram_bot_token: SecretStr | None = None

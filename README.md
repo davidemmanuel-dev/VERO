@@ -142,6 +142,8 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_CLAUDE_MODELS` | opus-5-5, sonnet-5-5, haiku-5-5 | Claude models in the picker |
 | `VERO_OPENAI_COMPAT` | `[]` | JSON list of `{name, base_url, models, api_key_env, local}`. `local: true` (only accepted for loopback, private-network or `.local`/`.lan`-style addresses) makes the endpoint usable for Private chats |
 | `VERO_CONNECTION_MAX_DAYS` | `180` | How long a connection's access (Google, Notion, Telegram, MCP sign-ins) works before it must be connected again. `0`: no expiry |
+| `VERO_ALERT_FAILED_LOGINS` | `5` | Failed sign-ins (passwords or 2FA codes) in 15 minutes that send a security alert |
+| `VERO_ALERT_SPEND_FACTOR` / `VERO_ALERT_SPEND_MIN_USD` | `3.0` / `1.0` | Alert when today's spend is this many times the 14-day daily average and at least this much |
 | `VERO_PRIVATE_MODEL` | first local model | The model new Private chats use, e.g. `ollama:llama3` |
 | `VERO_MAX_TURNS` / `VERO_MAX_BUDGET_USD` | `8` / `0.50` | Caps on every Claude agent run |
 | `VERO_DEEP_MAX_BUDGET_USD` | `1.00` | Cost cap for a turn in Deep mode |
