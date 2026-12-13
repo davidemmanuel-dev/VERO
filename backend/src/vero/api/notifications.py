@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from vero.api.deps import current_user, get_db
 from vero.api.schemas import In
 from vero.models import Notification, PushSubscription, ScheduledTask, TelegramLink, User, Watcher
-from vero.notify.service import CHANNELS, NotifyError, NotifyService, valid_hhmm
+from vero.notify.service import CHANNELS, NotifyError, NotifyService, one_line, valid_hhmm
 from vero.notify.webpush import allowed_endpoint, unb64u
 from vero.services.audit import audit
 
@@ -53,6 +53,13 @@ class SettingsOut(BaseModel):
     telegram_paired: bool
     push_key: str
     browsers: list[dict[str, str]]
+    # Urgent calls: the server has a call provider; your confirmed number and choices.
+    calls_available: bool = False
+    phone: str | None = None
+    phone_verified: bool = False
+    calls_enabled: bool = False
+    call_at_night: bool = False
+    call_name: str = ""
 
 
 class SettingsIn(In):
@@ -60,6 +67,13 @@ class SettingsIn(In):
     quiet_start: str | None = None
     quiet_end: str | None = None
     timezone: str | None = Field(default=None, max_length=64)
+    calls_enabled: bool | None = None
+    call_at_night: bool | None = None
+    call_name: str | None = Field(default=None, max_length=40)
+
+
+class PhoneIn(In):
+    phone: str = Field(min_length=8, max_length=24)
 
 
 class SubscribeIn(In):
@@ -148,6 +162,12 @@ def _settings_out(request: Request, db: Session, user: User) -> SettingsOut:
         telegram_paired=paired is not None,
         push_key=svc.vapid.public_key,
         browsers=[{"id": b.id, "label": b.label or "Browser"} for b in subs],
+        calls_available=svc.caller.available,
+        phone=s.phone,
+        phone_verified=s.phone_verified,
+        calls_enabled=s.calls_enabled,
+        call_at_night=s.call_at_night,
+        call_name=s.call_name or "",
     )
 
 
@@ -186,6 +206,16 @@ def put_settings(
             except (ZoneInfoNotFoundError, ValueError):
                 raise NotifyError("Unknown time zone") from None
             s.timezone = body.timezone
+        if body.calls_enabled is not None:
+            if body.calls_enabled and not (s.phone and s.phone_verified):
+                raise NotifyError("Confirm your number first")
+            s.calls_enabled = body.calls_enabled
+        if body.call_at_night is not None:
+            s.call_at_night = body.call_at_night
+        if body.call_name is not None:
+            s.call_name = one_line(body.call_name, 40)
+        if {"calls_enabled", "call_at_night"} & fields:
+            audit(db, user.id, "notify.calls_changed", on=s.calls_enabled, night=s.call_at_night)
     except NotifyError as exc:
         raise HTTPException(400, str(exc)) from None
     db.commit()
@@ -285,6 +315,54 @@ def verify_email(
         raise HTTPException(400, str(exc)) from None
     audit(db, user.id, "notify.email_verified")
     db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/phone", status_code=204)
+async def set_phone(
+    body: PhoneIn, request: Request, user: User = Depends(current_user)
+) -> Response:
+    """Calls the number and reads out a code: only a phone you hold can be confirmed."""
+    try:
+        await _svc(request).start_phone(user.id, body.phone)
+    except NotifyError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(status_code=204)
+
+
+@router.post("/phone/verify", status_code=204)
+def verify_phone(
+    body: CodeIn,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    try:
+        _svc(request).verify_phone(db, user.id, body.code)
+    except NotifyError as exc:
+        db.commit()  # count the attempt
+        raise HTTPException(400, str(exc)) from None
+    audit(db, user.id, "notify.phone_verified")
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/phone", status_code=204)
+def remove_phone(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> Response:
+    _svc(request).forget_phone(db, user.id)
+    audit(db, user.id, "notify.phone_removed")
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/phone/test", status_code=204)
+async def test_call(request: Request, user: User = Depends(current_user)) -> Response:
+    try:
+        await _svc(request).test_call(user.id)
+    except NotifyError as exc:
+        raise HTTPException(400, str(exc)) from None
     return Response(status_code=204)
 
 

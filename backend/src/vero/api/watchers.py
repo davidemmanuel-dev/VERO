@@ -30,6 +30,8 @@ class WatcherIn(BaseModel):
     keyword: str | None = Field(default=None, max_length=200)
     near: str | None = Field(default=None, max_length=200)
     interval_minutes: int = 60
+    # When it sees what it watches for, Vero calls (if calls are on).
+    urgent: bool = False
 
 
 class WatcherPatch(BaseModel):
@@ -41,6 +43,7 @@ class WatcherPatch(BaseModel):
     near: str | None = Field(default=None, max_length=200)
     interval_minutes: int | None = None
     enabled: bool | None = None
+    urgent: bool | None = None
 
 
 class WatcherOut(BaseModel):
@@ -61,6 +64,7 @@ class WatcherOut(BaseModel):
     failures: int
     unseen: int = 0
     notify_channels: list[str] | None = None
+    urgent: bool = False
 
 
 class EventOut(BaseModel):

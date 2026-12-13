@@ -360,8 +360,17 @@ def disarm(db: Session, user_id: str, typ: str, ref: str) -> None:
 
 
 def reply_waiters(db: Session) -> set[str]:
-    """Users with a "when they reply" task waiting: only they get the regular check."""
-    return {t.user_id for t in _waiting(db, None, "reply", None)}
+    """Users with a "when they reply" task waiting, or an open urgent follow-up with an
+    address: only they get the regular check."""
+    urgent = db.scalars(
+        select(FollowUp.user_id).where(
+            FollowUp.urgent.is_(True),
+            FollowUp.done.is_(False),
+            FollowUp.replied_at.is_(None),
+            FollowUp.email.is_not(None),
+        )
+    )
+    return {t.user_id for t in _waiting(db, None, "reply", None)} | set(urgent)
 
 
 # -- running -------------------------------------------------------------------------------
@@ -436,6 +445,7 @@ class TaskRunner:
                 self.settings,
                 uid,
                 transport=self.chat.tool_context_overrides.get("google_transport"),
+                notifier=self.notifier,
             )
         return users
 
@@ -502,6 +512,7 @@ class TaskRunner:
                 self.settings,
                 uid,
                 transport=self.chat.tool_context_overrides.get("google_transport"),
+                notifier=self.notifier,
             )
 
             calendar = await calendar_today(

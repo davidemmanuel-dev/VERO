@@ -173,6 +173,17 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     opened, so nothing they wrote reaches a model. A reply becomes a suggestion to mark the
     follow-up done; Vero never closes it, or answers, on its own. Without Gmail connected,
     nothing is asked. *Tests:* `tests/test_follow_up_replies.py` (2).
+  - **Urgent calls** (Twilio, off unless configured): Vero rings only a number its user
+    confirmed with a 6-digit code read out in a call (hashed, 15 minutes, 5 tries; codes and
+    test calls share the 5-per-hour limit), so it can't be made to ring anyone else. Calls
+    happen only for things the user marked urgent (a watcher, a follow-up's reply), at
+    most 3 a day, once per alert (an unanswered or refused call isn't repeated), and wait
+    out quiet hours unless the user allows night calls. What is spoken is Vero's template
+    plus the user's own labels (names they typed, the watcher's kind); never page, email or
+    model text, and it's XML-escaped into the TwiML. The words go inline in the API request,
+    so the server needs no public webhook. The words do pass through Twilio and the phone
+    network, which the settings page says. The auth token is a `SecretStr` and errors show
+    only the HTTP status. *Tests:* `tests/test_calls.py` (9).
   - **"When X, then" tasks** wait for an event instead of a time: a reply from someone
     you're waiting on, or a watcher seeing what it watches for. The follow-up or watcher must
     be the user's own (checked on create; another user's is "not found"), and a reply task

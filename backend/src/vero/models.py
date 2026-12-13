@@ -302,6 +302,8 @@ class FollowUp(Base):
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
     replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     done: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Urgent: a reply is told at once, and Vero calls if calls are on.
+    urgent: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -683,6 +685,8 @@ class Watcher(Base):
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
     failures: Mapped[int] = mapped_column(Integer, default=0)  # failed checks in a row
     notify_channels: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # Urgent: when it sees what it watches for, Vero calls if calls are on.
+    urgent: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
@@ -999,6 +1003,19 @@ class NotifySettings(Base):
     quiet_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "07:00"
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     channels: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Urgent calls: the user's own number, confirmed by a code read out in a call.
+    phone: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    phone_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    phone_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    phone_code_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    phone_code_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    calls_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Urgent calls ring during quiet hours too (everything else still waits).
+    call_at_night: Mapped[bool] = mapped_column(Boolean, default=False)
+    # What Vero calls you on the phone ("Jordan"); empty: "there".
+    call_name: Mapped[str] = mapped_column(String(40), default="")
 
 
 class UsageEvent(Base):

@@ -1,0 +1,89 @@
+"""Urgent calls: Vero phones the user (and only the user) when something they marked urgent
+happens.
+
+A call goes through Twilio's REST API with the words in the request itself (inline TwiML),
+so this server never needs to be reachable from the internet, and nothing calls back into
+it. What is spoken comes from Vero's own templates and the user's own labels ("Ada replied,
+about the signed contract"), never from an email, a web page or model output; it does pass
+through Twilio and the phone network, which the settings page says.
+
+The number is the user's own, confirmed by a code read out in a first call: Vero can't be
+made to ring anyone else.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from xml.sax.saxutils import escape
+
+import httpx
+
+from vero.config import Settings
+
+log = logging.getLogger("vero.calls")
+
+E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+API = "https://api.twilio.com/2010-04-01"
+RING_SECONDS = 30
+MAX_WORDS = 400
+
+
+class CallError(Exception):
+    """Shown to the user (no detail from the provider)."""
+
+
+def clean_number(raw: str) -> str:
+    """'+234 801 234 5678' → '+2348012345678'; anything else is refused."""
+    number = re.sub(r"[\s().-]", "", raw or "")
+    if not E164.fullmatch(number):
+        raise CallError("Give the number with its country code, like +234 801 234 5678")
+    return number
+
+
+def speakable(text: str) -> str:
+    """One line of plain words: no control characters, no markup, a sane length."""
+    flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    return flat[:MAX_WORDS]
+
+
+def twiml(text: str) -> str:
+    said = escape(speakable(text))
+    return f'<Response><Say>{said}</Say><Pause length="1"/><Say>Again. {said}</Say></Response>'
+
+
+class Caller:
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.settings = settings
+        self.transport = transport  # tests
+
+    @property
+    def available(self) -> bool:
+        s = self.settings
+        return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_from)
+
+    async def call(self, to: str, text: str) -> None:
+        s = self.settings
+        if not self.available or s.twilio_auth_token is None:
+            raise CallError("Calls aren't set up on this server")
+        to = clean_number(to)
+        sid = s.twilio_account_sid or ""
+        try:
+            async with httpx.AsyncClient(
+                transport=self.transport, timeout=20, follow_redirects=False
+            ) as client:
+                r = await client.post(
+                    f"{API}/Accounts/{sid}/Calls.json",
+                    auth=(sid, s.twilio_auth_token.get_secret_value()),
+                    data={
+                        "To": to,
+                        "From": s.twilio_from or "",
+                        "Twiml": twiml(text),
+                        "Timeout": str(RING_SECONDS),
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise CallError(f"The call couldn't be placed ({type(exc).__name__})") from None
+        if r.status_code >= 400:
+            log.warning("call refused by the provider: HTTP %s", r.status_code)
+            raise CallError(f"The call provider refused it (HTTP {r.status_code})")
