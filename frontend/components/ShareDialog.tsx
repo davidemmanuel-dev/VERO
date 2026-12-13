@@ -29,7 +29,20 @@ export default function ShareDialog({ chatId, title, onClose }: { chatId: string
   }
   async function revoke() {
     if (!link) return;
-    await api.revokeShare(link.id).catch(() => undefined);
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revokeShare(link.id);
+    } catch (e) {
+      // Gone already is fine; anything else means the link may still work: say so, stay open.
+      if (!(e instanceof ApiError && e.status === 404)) {
+        setError(
+          e instanceof ApiError ? e.message : "Couldn't stop the link. It may still work: try again, or stop it in Settings.",
+        );
+        setBusy(false);
+        return;
+      }
+    }
     onClose();
   }
 
@@ -71,7 +84,12 @@ export default function ShareDialog({ chatId, title, onClose }: { chatId: string
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-            <button type="button" onClick={() => void revoke()} className="text-xs text-red-300 hover:underline">
+            <button
+              type="button"
+              onClick={() => void revoke()}
+              disabled={busy}
+              className="text-xs text-red-300 hover:underline disabled:opacity-50"
+            >
               Stop sharing this link
             </button>
           </>

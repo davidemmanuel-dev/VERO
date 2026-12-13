@@ -25,8 +25,9 @@ from vero.db import Database
 from vero.knowledge.chunking import chunk_sections
 from vero.knowledge.detect import UnsupportedFile, detect
 from vero.knowledge.embeddings import Embedder, EmbeddingError, from_blob, to_blob
+from vero.knowledge.images import ImageRejected, clean_image
 from vero.knowledge.parse import ParseError, run_parser
-from vero.models import Chunk, Document, KnowledgeBase
+from vero.models import Chunk, Conversation, Document, KnowledgeBase
 
 log = logging.getLogger("vero.knowledge")
 
@@ -118,6 +119,16 @@ class KnowledgeService:
             kind = detect(filename, data)
         except UnsupportedFile as exc:
             raise UploadRejected(str(exc)) from None
+        if kind.kind == "image":
+            # Decoded and re-encoded from the pixels: EXIF (GPS), XMP and comments are gone.
+            try:
+                data = clean_image(data, kind.media_type)
+            except ImageRejected as exc:
+                raise UploadRejected(str(exc)) from None
+        if kind.kind == "xlsx" and conversation_id is None:
+            raise UploadRejected(
+                "Excel workbooks can be attached to a chat, where Vero reads them by running code."
+            )
         # Images in a knowledge base are read with OCR; in a chat the model sees them.
         image_in_kb = kind.kind == "image" and conversation_id is None
         if image_in_kb and not s.ocr_enabled:
@@ -147,7 +158,11 @@ class KnowledgeService:
             size_bytes=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
             storage_key=key,
-            status="ready" if kind.kind == "image" and not image_in_kb else "processing",
+            # Chat images and workbooks aren't parsed: the model sees the image, and
+            # workbooks are read with python_run.
+            status="ready"
+            if (kind.kind == "image" and not image_in_kb) or kind.kind == "xlsx"
+            else "processing",
             chars=0,
         )
         db.add(doc)
@@ -212,6 +227,14 @@ class KnowledgeService:
                 if doc is None or doc.status != "processing":
                     return
                 kind, path = doc.kind, self.path_for(doc)
+                # A file attached to a private chat is never sent to the embedding
+                # service (it may be in the cloud): keyword search only.
+                private = bool(
+                    doc.conversation_id
+                    and db.scalar(
+                        select(Conversation.private).where(Conversation.id == doc.conversation_id)
+                    )
+                )
             s = self.settings
             ocr = s.ocr_enabled and kind in ("pdf", "image")
             try:
@@ -234,7 +257,7 @@ class KnowledgeService:
                 return
             vectors = None
             model = None
-            if self.embedder is not None and passages:
+            if self.embedder is not None and passages and not private:
                 try:
                     vectors = await self.embedder.embed([p.text for p in passages])
                     model = self.embedder.model

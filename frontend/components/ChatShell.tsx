@@ -13,9 +13,18 @@ import {
 import {
   api,
   ApiError,
+  followReply,
+  ReplyGoneError,
+  stopReply,
   streamMessage,
+  type StreamEvent,
+  voiceApi,
+  researchApi,
+  type ResearchStatus,
+  type VoiceStatus,
   fileUrl,
   uploadFile,
+  type Artifact,
   type Chat,
   type ChatDetail,
   type Doc,
@@ -28,18 +37,30 @@ import {
   type PendingApproval,
   type Preset,
   type SearchHit,
+  type SelfCheck,
   type Skill,
+  type ThinkingMode,
   type User,
 } from "@/lib/api";
+import { registerServiceWorker, takeShare } from "@/lib/share";
+import { namePasted, prepareImage } from "@/lib/images";
 import Markdown from "./Markdown";
 import KnowledgePanel, { DocStatus, errText } from "./KnowledgePanel";
 import MemoryPanel, { MemorySuggestion } from "./MemoryPanel";
+import GraphPanel from "./GraphPanel";
+import TasksPanel from "./TasksPanel";
+import WatchersPanel from "./WatchersPanel";
+import UsagePanel from "./UsagePanel";
 import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
+import { NotificationsBell, refreshNotifications } from "./Notifications";
 import ShareDialog from "./ShareDialog";
 import { comboOf, DEFAULT_SHORTCUTS, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
+import ArtifactPanel, { ARTIFACT_REF } from "./ArtifactPanel";
+import VoiceControls from "./VoiceControls";
+import { SentenceChunker, Speaker } from "@/lib/voice";
 import Orb from "./Orb";
 import {
   IconArrowDown,
@@ -48,6 +69,10 @@ import {
   IconBook,
   IconBranch,
   IconChevron,
+  IconClock,
+  IconChart,
+  IconEye,
+  IconGraph,
   IconLayers,
   IconRefresh,
   IconCalendar,
@@ -116,6 +141,44 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** A research report as a Markdown file, or printed (the browser's "Save as PDF"). */
+function ReportExport({ id, text }: { id: number; text: string }) {
+  const name = (/^# (.+)$/m.exec(text)?.[1] ?? "Research").replace(/[^\w\- ]+/g, "").trim().slice(0, 80) || "Research";
+  function download() {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function print() {
+    const el = document.getElementById(`reply-${id}`);
+    if (!el) return;
+    document.body.classList.add("vero-printing");
+    el.classList.add("vero-print-target");
+    const done = () => {
+      document.body.classList.remove("vero-printing");
+      el.classList.remove("vero-print-target");
+      window.removeEventListener("afterprint", done);
+    };
+    window.addEventListener("afterprint", done);
+    window.print();
+  }
+  return (
+    <>
+      <button type="button" onClick={download} className={ACT} title="Download the report as a Markdown file">
+        <IconFile className="h-3.5 w-3.5" />
+        Markdown
+      </button>
+      <button type="button" onClick={print} className={ACT} title="Print the report, or choose Save as PDF">
+        <IconFile className="h-3.5 w-3.5" />
+        PDF
+      </button>
+    </>
+  );
+}
+
 const ACT =
   "inline-flex min-h-7 items-center gap-1 rounded-lg px-2 text-zinc-400 transition hover:bg-white/5 hover:text-zinc-100 disabled:opacity-40";
 
@@ -151,6 +214,92 @@ function Versions({ m, onPick, disabled }: { m: Message; onPick: (id: number) =>
   );
 }
 
+const MODES: { id: ThinkingMode; label: string; hint: string }[] = [
+  { id: "auto", label: "Auto", hint: "Vero picks Quick, Think or Deep for each message (simple ones cost less)" },
+  { id: "quick", label: "Quick", hint: "Fast answers: the quickest model, no extended thinking" },
+  { id: "think", label: "Think", hint: "Thinks before answering, on the model you picked" },
+  { id: "deep", label: "Deep", hint: "The strongest model thinks longer and checks its answer (costs more)" },
+];
+
+// The model's own short summary of how it reasoned, folded away by default.
+function ReasoningSummary({ text }: { text: string }) {
+  return (
+    <details className="mb-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-zinc-400">
+      <summary className="cursor-pointer select-none text-xs font-medium text-zinc-400 hover:text-zinc-200">
+        Reasoning summary
+      </summary>
+      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{text}</p>
+    </details>
+  );
+}
+
+const CHECK_KINDS: Record<string, string> = {
+  factual: "Factual error",
+  unsupported: "Unsupported claim",
+  logic: "Logic gap",
+  alternative: "Missed alternative",
+  overconfidence: "Overconfident",
+};
+
+// The self-check's result: a badge that opens what the review found and changed.
+function CheckBadge({ check }: { check: SelfCheck }) {
+  const [showOriginal, setShowOriginal] = useState(false);
+  const label =
+    check.status === "revised" ? "Checked ✓ · corrected" : check.status === "ok" ? "Checked ✓" : "Couldn't check";
+  const tone =
+    check.status === "failed"
+      ? "border-white/10 text-zinc-400"
+      : check.status === "revised"
+        ? "border-violet-400/30 text-violet-200"
+        : "border-emerald-400/30 text-emerald-300";
+  return (
+    <details className="group mt-2 text-xs">
+      <summary
+        className={`inline-flex cursor-pointer select-none items-center gap-1 rounded-full border bg-white/[0.03] px-2.5 py-1 ${tone}`}
+      >
+        {label}
+      </summary>
+      <div className="glass mt-2 space-y-2 rounded-2xl p-3 text-sm text-zinc-300">
+        {check.status === "failed" ? (
+          <p>The review couldn&apos;t be completed, so this answer wasn&apos;t checked.</p>
+        ) : check.issues.length === 0 ? (
+          <p>A second look found nothing to correct.</p>
+        ) : (
+          <>
+            <p className="text-zinc-400">
+              {check.status === "revised" ? "A second look found and fixed:" : "A second look noted:"}
+            </p>
+            <ul className="list-disc space-y-1 pl-5">
+              {check.issues.map((i, n) => (
+                <li key={n}>
+                  <span className="font-medium text-zinc-200">{CHECK_KINDS[i.kind] ?? "Note"}:</span> {i.note}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {check.original && (
+          <div>
+            <button
+              type="button"
+              aria-expanded={showOriginal}
+              onClick={() => setShowOriginal((s) => !s)}
+              className="vero-chip rounded-full px-2.5 py-1 text-xs text-zinc-300"
+            >
+              {showOriginal ? "Hide the first answer" : "Show the first answer"}
+            </button>
+            {showOriginal && (
+              <div className="mt-2 rounded-xl border border-white/10 bg-white/[0.02] p-3 text-zinc-400">
+                <Markdown text={check.original} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function ThinkingIndicator({ label = "Thinking" }: { label?: string }) {
   return (
     <span className="inline-flex items-center gap-2.5 py-1 text-sm">
@@ -173,6 +322,9 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [active, setActive] = useState<ActiveChat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
+  // Local models (Private chats) and the one a new private chat starts with; null: none.
+  const [localModels, setLocalModels] = useState<string[]>([]);
+  const [privateModel, setPrivateModel] = useState<string | null>(null);
   const [model, setModel] = useState<string>("");
   const [presets, setPresets] = useState<Preset[]>([]);
   const [presetId, setPresetId] = useState<string>("");
@@ -188,6 +340,33 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [helpOpen, setHelpOpen] = useState(false);
   const prefs = usePrefs();
   const enterToSend = prefs.get("chat.enter_to_send", true);
+  // Voice mode: what the server offers, and the speaker that reads replies aloud.
+  const readAloud = prefs.get("voice.read_aloud", false);
+  const [voice, setVoice] = useState<VoiceStatus | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const speakerRef = useRef<Speaker | null>(null);
+  const speakChatRef = useRef<string | null>(null);
+  useEffect(() => {
+    speakChatRef.current = activeId;
+  }, [activeId]);
+  useEffect(() => {
+    voiceApi.status().then(
+      (v) => {
+        setVoice(v);
+        if (v.tts !== "off")
+          speakerRef.current = new Speaker(v.tts, (t, signal) => voiceApi.speak(t, signal, speakChatRef.current), setSpeaking);
+      },
+      () => setVoice(null),
+    );
+    return () => speakerRef.current?.stop();
+  }, []);
+  const stopSpeaking = useCallback(() => speakerRef.current?.stop(), []);
+  // Deep Research: the composer's Research switch, when the server offers it.
+  const [research, setResearch] = useState<ResearchStatus | null>(null);
+  const [researchOn, setResearchOn] = useState(false);
+  useEffect(() => {
+    researchApi.status().then(setResearch, () => setResearch(null));
+  }, []);
   const preferredModel = prefs.get<string | null>("chat.default_model", null);
   const stepsOpen = prefs.get<string>("chat.tool_steps", "collapsed") === "expanded";
   const shortcutsOn = prefs.get("shortcuts.enabled", true);
@@ -203,6 +382,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [watchersOpen, setWatchersOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState(false);
+  // Things watchers noticed that haven't been read yet (the sidebar badge).
+  const [watchNews, setWatchNews] = useState(0);
+  // Actions scheduled tasks asked to take, waiting for approval (the sidebar badge).
+  const [actionsWaiting, setActionsWaiting] = useState(0);
+  // Knowledge-graph suggestions waiting for review (the sidebar badge).
+  const [graphToReview, setGraphToReview] = useState(0);
   const [skillsOpen, setSkillsOpen] = useState(false);
   // Skills the user can call with /name (enabled ones), and the "/" popup's state.
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -210,6 +399,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null);
   // For the next new chat: temporary (no memory, not kept in history).
   const [temporary, setTemporary] = useState(false);
+  // For the next new chat: private (a local model only; nothing leaves the server).
+  const [privateNew, setPrivateNew] = useState(false);
+  // The thinking mode picked for the next new chat (otherwise the personal default).
+  const [newMode, setNewMode] = useState<ThinkingMode | null>(null);
+  const chatMode: ThinkingMode = active?.mode ?? newMode ?? prefs.get<ThinkingMode>("chat.default_mode", "think");
   const [memories, setMemories] = useState<Memory[]>([]);
   // Files attached to the message being written (uploaded to the chat already).
   const [pending, setPending] = useState<Doc[]>([]);
@@ -228,6 +422,27 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   useEffect(() => {
     activeIdRef.current = activeId;
   }, [activeId]);
+  // Artifacts of this chat; the one open in the side panel; the one the next message is about.
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [openArtifact, setOpenArtifact] = useState<string | null>(null);
+  const [artifactRefresh, setArtifactRefresh] = useState(0);
+  const [askArtifact, setAskArtifact] = useState<Artifact | null>(null);
+  const loadArtifacts = useCallback(async (cid: string | null) => {
+    if (!cid) return setArtifacts([]);
+    try {
+      const list = await api.artifacts(cid);
+      if (activeIdRef.current === cid) setArtifacts(list);
+    } catch {
+      /* the chat may be gone; the list just stays empty */
+    }
+  }, []);
+  useEffect(() => {
+    speakerRef.current?.stop();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setOpenArtifact(null);
+    setAskArtifact(null);
+    void loadArtifacts(activeId);
+  }, [activeId, loadArtifacts]);
   // After signing in to a connection, the server sends the browser back to /?connected=name.
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -238,8 +453,27 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     url.searchParams.delete("connected");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
   }, []);
+  // After connecting Google, the server sends the browser back to /?integration=google&result=…
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("integration") !== "google") return;
+    const result = url.searchParams.get("result");
+    const message = (url.searchParams.get("message") ?? "").slice(0, 200);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotice(
+      result === "connected"
+        ? "Google is connected. Vero can read your email and calendar; sending and booking always ask you first."
+        : result === "declined"
+          ? "Google wasn't connected (you declined)."
+          : `Google wasn't connected. ${message}`,
+    );
+    for (const k of ["integration", "result", "message"]) url.searchParams.delete(k);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, []);
   const [following, setFollowing] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
+  // The chat whose reply is on screen being written (what Stop stops).
+  const streamChatRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -255,6 +489,28 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }, []);
   const toReview = memories.filter((m) => m.status === "pending");
+  const loadGraph = useCallback(async () => {
+    try {
+      const g = await api.graph();
+      setGraphToReview(g.relations.filter((r) => r.status === "pending").length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
+  const loadActions = useCallback(async () => {
+    try {
+      setActionsWaiting((await api.actions()).length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
+  const loadWatchNews = useCallback(async () => {
+    try {
+      setWatchNews((await api.watchEvents(true)).length);
+    } catch {
+      // Optional, like memory.
+    }
+  }, []);
   const loadSkills = useCallback(async () => {
     try {
       const list = await api.skills();
@@ -269,14 +525,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       try {
         const m = await api.models();
         setModels(m.models);
+        setLocalModels(m.local ?? []);
+        setPrivateModel(m.private_model ?? null);
         setServerDefault(m.default ?? m.models[0]?.id ?? "");
         setModel(m.default ?? m.models[0]?.id ?? "");
-        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills()]);
+        await Promise.all([loadChats(), loadPresets(), loadMemories(), loadSkills(), loadGraph(), loadActions(), loadWatchNews()]);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : "Failed to load");
       }
     })();
-  }, [loadChats, loadPresets, loadMemories, loadSkills]);
+  }, [loadChats, loadPresets, loadMemories, loadSkills, loadGraph, loadActions, loadWatchNews]);
 
   // Follow new output only while the reader is at the bottom; scrolling up stops it.
   useEffect(() => {
@@ -317,6 +575,139 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => clearTimeout(t);
   }, [query]);
 
+  async function refreshActive(chatId: string) {
+    try {
+      const detail = await api.chat(chatId);
+      if (activeIdRef.current !== chatId) return;
+      setActive(detail);
+      setMessages(detail.messages);
+    } catch {
+      // Keep what is on screen; opening the chat again reloads it.
+    }
+  }
+
+  /** What each event of a reply does to the reply being written (draftId) on screen.
+   * Used while sending and when picking a reply up again after a lost connection. */
+  function replyHandler(
+    chatId: string,
+    draftId: number,
+    chunker: SentenceChunker | null,
+    speaker: Speaker | null,
+  ): (ev: StreamEvent) => void {
+    const patchDraft = (fn: (d: Message) => Message) =>
+      setMessages((m) => m.map((x) => (x.id === draftId ? fn(x) : x)));
+    return (ev) => {
+      if (ev.event === "delta") {
+        patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
+        if (chunker) speaker?.say(chunker.push(ev.data.text));
+      }
+      else if (ev.event === "start") patchDraft((d) => ({ ...d, model: ev.data.model, mode: ev.data.mode ?? null, route: ev.data.route ?? null }));
+      else if (ev.event === "checking") {
+        patchDraft((d) => ({ ...d, checking: true }));
+        setAnnounce("Vero is checking its answer.");
+      } else if (ev.event === "checked")
+        patchDraft((d) => ({ ...d, checking: false, check: ev.data.check, content: ev.data.text }));
+      else if (ev.event === "reasoning")
+        patchDraft((d) => ({ ...d, reasoning: d.reasoning ? `${d.reasoning}\n\n${ev.data.text}` : ev.data.text }));
+      else if (ev.event === "done") {
+        if (chunker) speaker?.say(chunker.flush());
+        patchDraft((d) => ({
+          ...d,
+          id: ev.data.message_id,
+          status: "complete",
+          cost_usd: ev.data.cost_usd,
+          sources: ev.data.sources ?? [],
+        }));
+        setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
+        const b = ev.data.budget;
+        if (b && b.state !== "ok" && b.state !== "off")
+          setNotice(
+            b.state === "over"
+              ? `This month's model budget is used up (${b.percent}%).`
+              : `This month's model spend is at ${b.percent}% of the budget.`,
+          );
+        if (ev.data.graph_proposals?.length) void loadGraph();
+        if (ev.data.memory_proposals?.length) {
+          void loadMemories();
+          setAnnounce("Vero has replied and suggested something to remember. Review it below the reply.");
+        } else if (ev.data.graph_proposals?.length)
+          setAnnounce("Vero has replied and suggested a fact for your knowledge graph. Review it in Knowledge graph.");
+        else setAnnounce("Vero has replied.");
+      } else if (ev.event === "stopped") {
+        patchDraft((d) => ({ ...d, status: "stopped" }));
+        setAnnounce("The reply was stopped.");
+      } else if (ev.event === "error") {
+        patchDraft((d) => ({ ...d, status: "error" }));
+        setError(ev.data.message);
+        setAnnounce("The reply failed.");
+      } else if (ev.event === "compacting") {
+        setCompacting(true);
+        setAnnounce("This chat is long. Summarising the earlier messages first.");
+      } else if (ev.event === "compacted") {
+        setCompacting(false);
+        setActive((a) => (a ? { ...a, summary: ev.data.summary, summary_upto_id: ev.data.summary_upto_id } : a));
+      } else if (ev.event === "notice") {
+        setCompacting(false);
+        setNotice(ev.data.message);
+      } else if (ev.event === "tool_start") {
+        patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
+      } else if (ev.event === "tool_end") {
+        const made = typeof ev.data.output === "string" && ev.data.status === "done" ? ARTIFACT_REF.exec(ev.data.output) : null;
+        if (made && chatId) {
+          setOpenArtifact(made[1]);
+          setArtifactRefresh((n) => n + 1);
+          void loadArtifacts(chatId);
+        }
+        patchDraft((d) => ({
+          ...d,
+          tool_steps: (d.tool_steps ?? []).map((s) =>
+            s.id === ev.data.id ? { ...s, status: ev.data.status, output: ev.data.output } : s,
+          ),
+        }));
+      } else if (ev.event === "approval") {
+        setApprovals((a) => [...a, ev.data]);
+        setAnnounce(`Vero needs your approval: ${toolLabel(ev.data.tool)}.`);
+      } else if (ev.event === "approval_done") {
+        setApprovals((a) => a.filter((x) => x.approval_id !== ev.data.approval_id));
+      }
+    };
+  }
+
+  /** Stop the reply: the server keeps what was written so far. */
+  function stopReplying() {
+    const id = streamChatRef.current;
+    abortRef.current?.abort();
+    if (id) void stopReply(id).catch(() => undefined).finally(() => void refreshActive(id));
+  }
+
+  /** Opening a chat whose reply is still being written: follow it from the start. */
+  async function attachReply(chatId: string, model: string) {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    streamChatRef.current = chatId;
+    setSending(true);
+    tempIdRef.current -= 1;
+    const draft: Message = {
+      id: tempIdRef.current, seq: 0, role: "assistant", content: "", model,
+      status: "streaming", cost_usd: null, created_at: new Date().toISOString(),
+    };
+    setMessages((m) => [...m, draft]);
+    try {
+      await followReply(chatId, replyHandler(chatId, draft.id, null, null), ctrl.signal);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError" && !(err instanceof ReplyGoneError))
+        setError(err instanceof ApiError ? err.message : "Lost the reply; reopen the chat to see it.");
+    } finally {
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+        streamChatRef.current = null;
+        setSending(false);
+        setApprovals([]);
+      }
+    }
+    if (!ctrl.signal.aborted) await refreshActive(chatId);
+  }
+
   async function openChat(id: string) {
     abortRef.current?.abort();
     setSidebarOpen(false);
@@ -331,11 +722,40 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setNotice(null);
     setModel(detail.model);
     void loadMemories(); // suggestions may have arrived from another tab or device
+    // A reply still being written (started here earlier, or on another device): show it.
+    if (detail.streaming) void attachReply(id, detail.model);
   }
+
+  /** Opens what a notification points at: a chat, or the tasks or watchers panel. */
+  function openLink(link: string) {
+    const url = new URL(link, window.location.origin);
+    if (url.origin !== window.location.origin) return;
+    const chat = url.searchParams.get("chat");
+    const panel = url.searchParams.get("panel");
+    if (chat && /^[A-Za-z0-9_-]{1,64}$/.test(chat)) void openChat(chat).catch(() => setError("That chat isn't there any more."));
+    else if (panel === "tasks") setTasksOpen(true);
+    else if (panel === "watchers") setWatchersOpen(true);
+    else if (panel === "usage") setUsageOpen(true);
+  }
+  // A clicked push notification opens /?chat=… or /?panel=….
+  const linkHandled = useRef(false);
+  useEffect(() => {
+    if (linkHandled.current) return;
+    linkHandled.current = true;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("chat") && !url.searchParams.has("panel")) return;
+    const link = `/?${url.searchParams}`;
+    for (const k of ["chat", "panel"]) url.searchParams.delete(k);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    openLink(link);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function newChat() {
     abortRef.current?.abort();
     setModel(startModel);
+    setNewMode(null);
     setActiveId(null);
     setActive(null);
     setMessages([]);
@@ -346,6 +766,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     setEditing(null);
     setSidebarOpen(false);
     setTemporary(false);
+    setPrivateNew(false);
   }
 
   // Keyboard shortcuts, as set in Settings, Keyboard (defaults: Ctrl/Cmd+Shift+O new chat,
@@ -385,6 +806,17 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  function togglePrivate() {
+    const on = !privateNew;
+    setPrivateNew(on);
+    if (on) {
+      setResearchOn(false);
+      if (privateModel && !localModels.includes(model)) setModel(privateModel);
+    } else if (!localModels.includes(serverDefault)) {
+      setModel(serverDefault);
+    }
+  }
+
   async function changeModel(id: string) {
     setModel(id);
     if (activeId) setActive(await api.patchChat(activeId, { model: id }));
@@ -403,12 +835,29 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
+  async function changeMode(mode: ThinkingMode) {
+    if (!active) {
+      setNewMode(mode);
+      return;
+    }
+    try {
+      const c = await api.patchChat(active.id, { mode });
+      setActive((a) => (a && a.id === c.id ? { ...a, mode: c.mode } : a));
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
   async function ensureChat(): Promise<string> {
     if (activeId) return activeId;
     const chat = await api.createChat({
-      model,
+      // A private chat takes only a local model; the server picks one if this isn't,
+      // and also while the model list is still loading (sent straight after sign-in).
+      ...(model && (!privateNew || localModels.includes(model)) ? { model } : {}),
       ...(presetId ? { preset_id: presetId } : {}),
       ...(temporary ? { temporary: true } : {}),
+      ...(privateNew ? { private: true } : {}),
+      ...(newMode ? { mode: newMode } : presetId ? {} : { mode: chatMode }),
     });
     setActiveId(chat.id);
     setActive(chat);
@@ -431,7 +880,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     const failures: string[] = [];
     for (const f of list) {
       try {
-        const doc = await uploadFile({ chatId }, f);
+        const doc = await uploadFile({ chatId }, await prepareImage(f));
         setPending((p) => [...p, doc]);
       } catch (err) {
         failures.push(`${f.name}: ${errText(err)}`);
@@ -441,6 +890,37 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
     if (failures.length) setError(failures.join(" · "));
   }
+
+  // Something shared from another app (the phone's share sheet): put it in a new message
+  // for you to read and send. Waits for the model list, so the new chat gets the right model.
+  const shareHandled = useRef(false);
+  useEffect(() => {
+    if (shareHandled.current || !model) return;
+    shareHandled.current = true;
+    void registerServiceWorker();
+    const url = new URL(window.location.href);
+    const share = url.searchParams.get("share");
+    if (!share) return;
+    url.searchParams.delete("share");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    if (share !== "1") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setError("That share didn't reach Vero. Open Vero once, then share again.");
+      return;
+    }
+    void (async () => {
+      const shared = await takeShare();
+      if (!shared || (!shared.text && !shared.files.length)) {
+        setError("That share has expired or was empty. Share it again.");
+        return;
+      }
+      if (shared.text) setInput(shared.text);
+      if (shared.files.length) await attachFiles(shared.files);
+      setNotice("Shared with Vero. Check it, then press Send.");
+      setAnnounce("Shared items are in a new message. Check it, then press Send.");
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model]);
 
   // Refresh attachments that are still being read.
   const reading = pending.some((d) => d.status === "processing");
@@ -480,19 +960,41 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
+  /** What the user said, as text: sent at once, and the reply is spoken. */
+  async function sendSpoken(text: string) {
+    if (sending || reading || uploading) return;
+    const files = pending.filter((d) => d.status === "ready");
+    await runTurn({
+      content: text,
+      attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
+      target: { kind: "continue" },
+      keep: messages,
+      artifactId: askArtifact?.id,
+      speak: true,
+      onStarted: () => {
+        setPending([]);
+        setAskArtifact(null);
+      },
+    });
+  }
+
   async function send(e?: FormEvent) {
     e?.preventDefault();
     const content = input.trim();
     if (!content || sending || reading || uploading) return;
+    if (readAloud) speakerRef.current?.unlock(); // a click: the browser allows sound now
     const files = pending.filter((d) => d.status === "ready");
     await runTurn({
       content,
       attachments: files.map((d) => ({ id: d.id, name: d.name, kind: d.kind })),
       target: { kind: "continue" },
       keep: messages,
+      artifactId: askArtifact?.id,
+      research: researchOn,
       onStarted: () => {
         setInput("");
         setPending([]);
+        setAskArtifact(null);
       },
     });
   }
@@ -564,22 +1066,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
   }
 
-  async function refreshActive(chatId: string) {
-    try {
-      const detail = await api.chat(chatId);
-      if (activeIdRef.current !== chatId) return;
-      setActive(detail);
-      setMessages(detail.messages);
-    } catch {
-      // Keep what is on screen; opening the chat again reloads it.
-    }
-  }
-
   async function runTurn(opts: {
     content: string;
     attachments: AttachmentRef[];
     target: TurnTarget;
     keep: Message[];
+    artifactId?: string;
+    speak?: boolean;
+    research?: boolean;
     onStarted?: () => void;
   }) {
     if (sending) return;
@@ -607,65 +1101,29 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       setMessages([...opts.keep, ...(opts.target.kind === "retry" ? [] : [userMsg]), draft]);
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      const patchDraft = (fn: (d: Message) => Message) =>
-        setMessages((m) => m.map((x) => (x.id === draft.id ? fn(x) : x)));
+      streamChatRef.current = chatId;
+      // Read the reply aloud sentence by sentence while it is still being written.
+      const speaker = isPrivate && voice?.tts === "server" ? null : speakerRef.current;
+      const chunker = speaker && (opts.speak || readAloud) ? new SentenceChunker() : null;
+      if (chunker) speaker?.stop();
 
       await streamMessage(
         chatId,
         opts.content,
         model,
-        (ev) => {
-          if (ev.event === "delta") patchDraft((d) => ({ ...d, content: d.content + ev.data.text }));
-          else if (ev.event === "done") {
-            patchDraft((d) => ({
-              ...d,
-              id: ev.data.message_id,
-              status: "complete",
-              cost_usd: ev.data.cost_usd,
-              sources: ev.data.sources ?? [],
-            }));
-            setActive((a) => (a ? { ...a, total_cost_usd: ev.data.total_cost_usd } : a));
-            if (ev.data.memory_proposals?.length) {
-              void loadMemories();
-              setAnnounce("Vero has replied and suggested something to remember. Review it below the reply.");
-            } else setAnnounce("Vero has replied.");
-          } else if (ev.event === "error") {
-            patchDraft((d) => ({ ...d, status: "error" }));
-            setError(ev.data.message);
-            setAnnounce("The reply failed.");
-          } else if (ev.event === "compacting") {
-            setCompacting(true);
-            setAnnounce("This chat is long. Summarising the earlier messages first.");
-          } else if (ev.event === "compacted") {
-            setCompacting(false);
-            setActive((a) => (a ? { ...a, summary: ev.data.summary, summary_upto_id: ev.data.summary_upto_id } : a));
-          } else if (ev.event === "notice") {
-            setCompacting(false);
-            setNotice(ev.data.message);
-          } else if (ev.event === "tool_start") {
-            patchDraft((d) => ({ ...d, tool_steps: [...(d.tool_steps ?? []), ev.data] }));
-          } else if (ev.event === "tool_end") {
-            patchDraft((d) => ({
-              ...d,
-              tool_steps: (d.tool_steps ?? []).map((s) =>
-                s.id === ev.data.id ? { ...s, status: ev.data.status, output: ev.data.output } : s,
-              ),
-            }));
-          } else if (ev.event === "approval") {
-            setApprovals((a) => [...a, ev.data]);
-            setAnnounce(`Vero needs your approval: ${toolLabel(ev.data.tool)}.`);
-          } else if (ev.event === "approval_done") {
-            setApprovals((a) => a.filter((x) => x.approval_id !== ev.data.approval_id));
-          }
-        },
+        replyHandler(chatId, draft.id, chunker, speaker),
         ctrl.signal,
         opts.attachments.map((a) => a.id),
         opts.target,
+        opts.artifactId,
+        opts.research,
       );
       await loadChats();
       if (isNew && !temporary) void pollTitle(chatId);
     } catch (err) {
-      if ((err as Error).name === "AbortError") {
+      if (err instanceof ReplyGoneError) {
+        // The reply ended while we were away; the reload below shows it.
+      } else if ((err as Error).name === "AbortError") {
         aborted = true;
         setMessages((m) => m.map((x) => (x.status === "streaming" ? { ...x, status: "stopped" } : x)));
       } else {
@@ -674,6 +1132,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       }
     } finally {
       abortRef.current = null;
+      streamChatRef.current = null;
       setSending(false);
       setCompacting(false);
       setApprovals([]);
@@ -684,6 +1143,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       const id = chatId;
       if (aborted) setTimeout(() => void refreshActive(id), 600);
       else await refreshActive(id);
+    }
+  }
+
+  async function setTrustCode(on: boolean) {
+    if (!activeId) return;
+    try {
+      const c = await api.patchChat(activeId, { trust_code: on });
+      setChats((cs) => cs.map((x) => (x.id === c.id ? { ...x, trust_code: c.trust_code } : x)));
+    } catch (err) {
+      setError(errText(err));
     }
   }
 
@@ -749,7 +1218,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     }
     if (e.key === "Escape" && sending) {
       e.preventDefault();
-      abortRef.current?.abort();
+      stopReplying();
       return;
     }
     if (isSendKey(e)) {
@@ -768,6 +1237,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
 
   const empty = messages.length === 0;
   const isTemporary = active ? active.temporary : temporary;
+  const isPrivate = active ? !!active.private : privateNew;
   const initial = (user.username[0] ?? "?").toUpperCase();
   const navBtn =
     "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white";
@@ -847,6 +1317,73 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           <button
             onClick={() => {
               setSidebarOpen(false);
+              setGraphOpen(true);
+            }}
+            aria-label={graphToReview ? `Knowledge graph, ${graphToReview} to review` : "Knowledge graph"}
+            className={navBtn}
+          >
+            <IconGraph className="h-4.5 w-4.5 text-fuchsia-300" />
+            Knowledge graph
+            {graphToReview > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {graphToReview}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setTasksOpen(true);
+            }}
+            aria-label={actionsWaiting ? `Scheduled tasks, ${actionsWaiting} to approve` : "Scheduled tasks"}
+            className={navBtn}
+          >
+            <IconClock className="h-4.5 w-4.5 text-cyan-300" />
+            Scheduled tasks
+            {actionsWaiting > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {actionsWaiting}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setWatchersOpen(true);
+            }}
+            aria-label={watchNews ? `Watchers, ${watchNews} new` : "Watchers"}
+            className={navBtn}
+          >
+            <IconEye className="h-4.5 w-4.5 text-emerald-300" />
+            Watchers
+            {watchNews > 0 && (
+              <span
+                aria-hidden="true"
+                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
+              >
+                {watchNews}
+              </span>
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
+              setUsageOpen(true);
+            }}
+            className={navBtn}
+          >
+            <IconChart className="h-4.5 w-4.5 text-violet-300" />
+            Usage and cost
+          </button>
+          <button
+            onClick={() => {
+              setSidebarOpen(false);
               setSkillsOpen(true);
             }}
             className={navBtn}
@@ -906,6 +1443,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         : "text-zinc-300 hover:bg-white/5"
                     }`}
                   >
+                    {c.private && (
+                      <>
+                        <IconShield className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-emerald-300" />
+                        <span className="sr-only">Private: </span>
+                      </>
+                    )}
                     {c.title}
                   </button>
                   <button
@@ -962,7 +1505,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       {sidebarOpen && <div className="vero-backdrop fixed inset-0 z-20 md:hidden" onClick={() => setSidebarOpen(false)} />}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 border-b border-white/5 bg-[#060814]/40 px-3 py-2 backdrop-blur-xl">
+        <header className="relative z-20 flex items-center gap-2 border-b border-white/5 bg-[#060814]/40 px-3 py-2 backdrop-blur-xl">
           <button
             className="relative rounded-xl p-2 text-zinc-300 hover:bg-white/5 md:hidden"
             aria-label="Open chats"
@@ -978,7 +1521,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             {active?.title ?? "New chat"}
           </h2>
           <span
-            className="hidden items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1 text-xs text-emerald-300 lg:inline-flex"
+            className={`hidden items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2.5 py-1 text-xs text-emerald-300 ${openArtifact ? "2xl:inline-flex" : "lg:inline-flex"}`}
             title="Your chats, files and memories are stored on your own server. Messages are sent only to the model provider you pick."
           >
             <IconShield className="h-3.5 w-3.5" />
@@ -1002,6 +1545,21 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 </option>
               ))}
             </select>
+          )}
+          {artifacts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setOpenArtifact((o) => (o ? null : artifacts[artifacts.length - 1].id))}
+              aria-label={`Artifacts, ${artifacts.length}`}
+              aria-pressed={openArtifact !== null}
+              title="Show what Vero made in this chat"
+              className="relative rounded-xl p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white aria-pressed:text-violet-300"
+            >
+              <IconFile className="h-5 w-5" />
+              <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 rounded-full bg-violet-500 px-1 text-[10px] leading-4 text-white">
+                {artifacts.length}
+              </span>
+            </button>
           )}
           {active && !active.temporary && messages.length > 0 && prefs.get("sharing.links", "off") !== "off" && (
             <button
@@ -1027,13 +1585,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               {summarising ? <span className="loader-ring" aria-hidden="true" /> : <IconLayers className="h-5 w-5" />}
             </button>
           )}
+          <NotificationsBell onOpen={openLink} />
           <select
             aria-label="Model"
             value={model}
             onChange={(e) => void changeModel(e.target.value)}
             className={`max-w-44 ${selectCls}`}
           >
-            {models.map((m) => (
+            {(isPrivate ? models.filter((m) => localModels.includes(m.id)) : models).map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>
@@ -1055,6 +1614,19 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           <div
             className={`mx-auto w-full max-w-3xl px-4 ${empty ? "flex flex-1 flex-col justify-end pb-4 pt-4" : "space-y-6 py-6"}`}
           >
+            {isPrivate && (
+              <p
+                data-testid="private-banner"
+                className="mb-4 flex items-start gap-2 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-left text-sm text-emerald-100"
+              >
+                <IconShield className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                <span>
+                  Private chat: answered only by {modelLabel(active?.model ?? privateModel)} on your own server. No
+                  cloud model, web, tools, connections, memory or sharing, and files you attach aren&apos;t sent
+                  for embedding.
+                </span>
+              </p>
+            )}
             {isTemporary && (
               <p
                 data-testid="temporary-banner"
@@ -1198,17 +1770,32 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                     />
                     <div className="min-w-0 flex-1">
                       <ToolSteps steps={m.tool_steps ?? []} live={m.status === "streaming"} defaultOpen={stepsOpen} />
+                      <ArtifactLinks steps={m.tool_steps ?? []} artifacts={artifacts} onOpen={setOpenArtifact} />
                       {m.status === "streaming" &&
                         approvals.map((p) => (
                           <ApprovalCard
                             key={p.approval_id}
                             approval={p}
                             onDecide={(d, r) => decideApproval(p, d, r)}
+                            onTrust={
+                              p.tool === "python_run"
+                                ? async () => {
+                                    await setTrustCode(true);
+                                    await decideApproval(p, "allow", false);
+                                  }
+                                : undefined
+                            }
                           />
                         ))}
+                      {m.reasoning && <ReasoningSummary text={m.reasoning} />}
                       {m.content ? (
-                        <div className="bubble-vero rounded-3xl rounded-tl-md px-4 py-3 text-zinc-100">
+                        <div id={`reply-${m.id}`} className="bubble-vero rounded-3xl rounded-tl-md px-4 py-3 text-zinc-100">
                           <Markdown text={m.content} />
+                          {m.checking && (
+                            <div className="mt-2">
+                              <ThinkingIndicator label="Checking the answer" />
+                            </div>
+                          )}
                         </div>
                       ) : m.status === "streaming" && approvals.length === 0 ? (
                         <ThinkingIndicator
@@ -1240,8 +1827,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                           </ul>
                         </div>
                       )}
+                      {m.check && <CheckBadge check={m.check} />}
                       <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-500">
                         {m.content && m.status !== "streaming" && <CopyButton text={m.content} />}
+                        {m.status === "complete" && (m.tool_steps ?? []).some((s) => s.name === "research_report") && (
+                          <ReportExport id={m.id} text={m.content} />
+                        )}
                         {m.status !== "streaming" && m.id > 0 && !sending && (
                           <>
                             <button
@@ -1266,6 +1857,13 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                         )}
                         <Versions m={m} onPick={(id) => void showVersion(id)} disabled={sending} />
                         <span>{modelLabel(m.model)}</span>
+                        {m.route ? (
+                          <span title={`Auto mode chose this: ${m.route.replace(/^auto: /, "")}`}>
+                            · Auto: {MODES.find((x) => x.id === m.mode)?.label}
+                          </span>
+                        ) : (
+                          m.mode && m.mode !== "think" && <span>· {MODES.find((x) => x.id === m.mode)?.label}</span>
+                        )}
                         {m.cost_usd ? <span>· {money(m.cost_usd)}</span> : null}
                         {m.status !== "streaming" && clock(m.created_at) && <span>· {clock(m.created_at)}</span>}
                         {m.status === "stopped" && <span className="text-amber-300/80">· stopped</span>}
@@ -1352,6 +1950,35 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           onDrop={onDrop}
           className={`mx-auto w-full max-w-3xl px-3 pt-2 ${empty ? "pb-3" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}
         >
+          {speaking && (
+            <div role="status" className="mb-2 flex items-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100" data-testid="speaking">
+              <span className="loader-dots" aria-hidden="true" />
+              <span className="flex-1">Vero is speaking.{voice?.stt ? " Start talking or tap Stop to interrupt." : ""}</span>
+              <button type="button" onClick={stopSpeaking} className="rounded-lg px-2 py-0.5 font-medium hover:bg-white/10">
+                Stop speaking
+              </button>
+            </div>
+          )}
+          {askArtifact && (
+            <div className="mb-2 flex items-center gap-2 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-1.5 text-xs text-violet-100" data-testid="ask-artifact">
+              <IconFile className="h-3.5 w-3.5" />
+              <span className="flex-1 truncate">About: {askArtifact.title}</span>
+              <button type="button" aria-label="Remove the artifact from this message" onClick={() => setAskArtifact(null)} className="px-1 text-violet-200 hover:text-white">
+                ✕
+              </button>
+            </div>
+          )}
+          {chats.find((c) => c.id === activeId)?.trust_code && (
+            <div
+              role="status"
+              className="mb-2 flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-100"
+            >
+              <span className="flex-1">Code runs without asking in this chat (in the sandbox, no internet).</span>
+              <button type="button" className="underline" onClick={() => void setTrustCode(false)}>
+                Stop trusting
+              </button>
+            </div>
+          )}
           {(pending.length > 0 || uploading > 0) && (
             <ul aria-label="Files to send" className="mb-2 flex flex-wrap gap-2">
               {pending.map((d) => (
@@ -1383,7 +2010,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </ul>
           )}
           <div
-            className={`vero-composer rounded-[1.6rem] p-2 ${dragOver ? "border-violet-400! ring-4 ring-violet-500/25" : ""}`}
+            className={`vero-composer relative rounded-[1.6rem] p-2 ${dragOver ? "border-violet-400! ring-4 ring-violet-500/25" : ""}`}
           >
             <input
               ref={fileRef}
@@ -1443,7 +2070,14 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 setSlashIndex(0);
               }}
               onKeyDown={onKeyDown}
-              placeholder={dragOver ? "Drop files to attach them" : "Ask Vero anything…"}
+              onPaste={(e) => {
+                // Pasted screenshots and copied files are attached; pasted text stays text.
+                const files = Array.from(e.clipboardData.files);
+                if (!files.length) return;
+                e.preventDefault();
+                void attachFiles(files.map(namePasted));
+              }}
+              placeholder={dragOver ? "Drop files to attach them" : researchOn ? "What should Vero research?" : "Ask Vero anything…"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
             />
             <div className="flex items-center gap-1.5 px-1">
@@ -1462,14 +2096,70 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   type="button"
                   aria-pressed={temporary}
                   onClick={() => setTemporary((t) => !t)}
+                  aria-label="Temporary chat"
                   title="A chat that doesn't use memory, isn't kept in your history and is erased after a day"
-                  className="vero-chip inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm text-zinc-300"
+                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
                 >
                   <IconGhost className="h-4 w-4" />
-                  Temporary chat
+                  <span className={voice?.stt || research?.available ? "hidden sm:inline" : ""}>Temporary chat</span>
+                </button>
+              )}
+              {!activeId && empty && privateModel && (
+                <button
+                  type="button"
+                  aria-pressed={privateNew}
+                  onClick={() => togglePrivate()}
+                  aria-label="Private chat"
+                  title={`Answered only by ${modelLabel(privateModel)} on your server: no cloud model, web, tools, connections or memory`}
+                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+                >
+                  <IconShield className="h-4 w-4" />
+                  <span className="hidden sm:inline">Private</span>
+                </button>
+              )}
+              <select
+                aria-label="Thinking mode"
+                value={chatMode}
+                disabled={sending}
+                onChange={(e) => void changeMode(e.target.value as ThinkingMode)}
+                title={MODES.find((x) => x.id === chatMode)?.hint}
+                className="vero-chip h-9 rounded-full bg-transparent px-3 text-sm text-zinc-300"
+              >
+                {MODES.map((x) => (
+                  <option key={x.id} value={x.id} className="bg-zinc-900">
+                    {x.label}
+                  </option>
+                ))}
+              </select>
+              {research?.available && !isPrivate && (
+                <button
+                  type="button"
+                  aria-pressed={researchOn}
+                  onClick={() => setResearchOn((r) => !r)}
+                  aria-label="Research"
+                  title={`Deep Research: Vero splits your question into up to ${research.max_questions} parts, reads up to ${research.max_sources} sources${research.web ? " on the web and" : ""} in your documents, checks the quotes, and writes a report with citations (saved to your notes). Costs up to $${research.max_budget_usd.toFixed(2)}.`}
+                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+                >
+                  <IconGlobe className="h-4 w-4" />
+                  <span className="hidden sm:inline">Research</span>
                 </button>
               )}
               <span className="flex-1" />
+              {voice?.stt && !isPrivate && (
+                <VoiceControls
+                  status={voice}
+                  conversationId={activeId}
+                  disabled={sending}
+                  speaking={speaking}
+                  interruptible={speaking || sending}
+                  onTranscript={(t) => void sendSpoken(t)}
+                  onInterrupt={() => {
+                    stopSpeaking();
+                    stopReplying();
+                  }}
+                  onError={(m) => setError(m)}
+                />
+              )}
               <span className="hidden text-[11px] text-zinc-500 md:inline">
                 {enterToSend
                   ? "Enter to send · Shift+Enter for a new line"
@@ -1478,10 +2168,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               {sending ? (
                 <button
                   type="button"
-                  onClick={() => abortRef.current?.abort()}
+                  onClick={stopReplying}
                   aria-label="Stop"
                   title="Stop (Esc)"
-                  className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"
                 >
                   <IconStop className="h-4 w-4" />
                 </button>
@@ -1495,7 +2185,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       ? "Wait until your files are ready"
                       : `Send (${enterToSend ? "Enter" : showCombo("Mod+Enter")})`
                   }
-                  className="vero-primary flex h-10 w-10 items-center justify-center rounded-full"
+                  className="vero-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
                 >
                   <IconArrowUp className="h-5 w-5" />
                 </button>
@@ -1531,6 +2221,22 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           </div>
         )}
       </main>
+      {openArtifact && activeId && (
+        <ArtifactPanel
+          key={openArtifact}
+          artifacts={artifacts}
+          openId={openArtifact}
+          refresh={artifactRefresh}
+          onOpen={setOpenArtifact}
+          onClose={() => setOpenArtifact(null)}
+          onAsk={(a) => {
+            setAskArtifact(a);
+            if (window.matchMedia("(max-width: 1023px)").matches) setOpenArtifact(null);
+            composerRef.current?.focus();
+          }}
+          onChanged={() => void loadArtifacts(activeId)}
+        />
+      )}
 
       {presetsOpen && (
         <PresetsPanel
@@ -1551,6 +2257,42 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         />
       )}
       {memoryOpen && <MemoryPanel onClose={() => setMemoryOpen(false)} onChanged={() => void loadMemories()} />}
+      {graphOpen && <GraphPanel onClose={() => setGraphOpen(false)} onChanged={() => void loadGraph()} />}
+      {usageOpen && (
+        <UsagePanel
+          onClose={() => setUsageOpen(false)}
+          onOpenChat={(id) => {
+            setUsageOpen(false);
+            void openChat(id).catch(() => setError("That chat isn't there any more."));
+          }}
+        />
+      )}
+      {watchersOpen && (
+        <WatchersPanel
+          onClose={() => {
+            setWatchersOpen(false);
+            void loadWatchNews();
+          }}
+          onChanged={() => {
+            void loadWatchNews();
+            refreshNotifications();
+          }}
+        />
+      )}
+      {tasksOpen && (
+        <TasksPanel
+          onClose={() => {
+            setTasksOpen(false);
+            void loadActions();
+            void loadChats();
+          }}
+          onChanged={() => {
+            void loadActions();
+            refreshNotifications();
+          }}
+          onOpenChat={(id) => void openChat(id)}
+        />
+      )}
       {passage && (
         <div
           className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center"
@@ -1614,6 +2356,31 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       {settingsOpen && (
         <SettingsPanel user={user} onClose={() => setSettingsOpen(false)} onAccountDeleted={onAccountDeleted} />
       )}
+    </div>
+  );
+}
+
+/** Under a reply: a button for each artifact Vero made or changed in it. */
+function ArtifactLinks({ steps, artifacts, onOpen }: { steps: { name: string; status: string; output?: string | null }[]; artifacts: Artifact[]; onOpen: (id: string) => void }) {
+  const ids = [
+    ...new Set(
+      steps
+        .filter((s) => s.status === "done" && (s.name === "artifact_create" || s.name === "artifact_update"))
+        .map((s) => (typeof s.output === "string" ? ARTIFACT_REF.exec(s.output)?.[1] : undefined))
+        .filter((x): x is string => !!x),
+    ),
+  ];
+  const shown = ids.map((id) => artifacts.find((a) => a.id === id)).filter((a): a is Artifact => !!a);
+  if (!shown.length) return null;
+  return (
+    <div className="mb-2 flex flex-wrap gap-2">
+      {shown.map((a) => (
+        <button key={a.id} type="button" onClick={() => onOpen(a.id)} className="vero-card flex items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-zinc-100" data-testid="artifact-link">
+          <IconFile className="h-4 w-4 text-violet-300" />
+          <span className="truncate">{a.title}</span>
+          <span className="text-xs text-zinc-500">Open</span>
+        </button>
+      ))}
     </div>
   );
 }

@@ -23,11 +23,13 @@ dependencies = [
     "rapidocr-onnxruntime>=1.4",
     "regex>=2024.11",
     "sqlalchemy>=2.0.36",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.32",
 ]
 
 [project.scripts]
 vero = "vero.cli:main"
+vero-eval = "vero.evals:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
@@ -67,6 +69,7 @@ filterwarnings = ["error::DeprecationWarning:vero.*"]
 
 [dependency-groups]
 dev = [
+    "http-ece>=1.2.1",
     "mypy>=1.13",
     "pip-audit>=2.7",
     "pytest>=8.3",

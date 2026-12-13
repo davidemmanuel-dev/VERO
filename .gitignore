@@ -22,9 +22,14 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 next-env.d.ts
+frontend/public/vendor/
 
 # editors / os
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
+# eval reports (kept locally to compare runs)
+evals/reports/
+evals/reports-check/

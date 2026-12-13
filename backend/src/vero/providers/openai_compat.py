@@ -41,6 +41,8 @@ class OpenAICompatProvider:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.name = endpoint.name
+        # On this machine or the owner's network: usable for Private chats, costs nothing.
+        self.local = endpoint.local
         self._endpoint = endpoint
         self._timeout = timeout
         self._transport = transport
@@ -100,6 +102,7 @@ class OpenAICompatProvider:
             "stream": True,
         }
         parts: list[str] = []
+        usage: dict[str, object] = {}
         try:
             async with (
                 self._client() as client,
@@ -127,6 +130,8 @@ class OpenAICompatProvider:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(chunk.get("usage"), dict):
+                        usage = _usage(chunk["usage"])
                     for choice in chunk.get("choices") or []:
                         text = (choice.get("delta") or {}).get("content")
                         if text:
@@ -136,7 +141,7 @@ class OpenAICompatProvider:
             log.warning("%s stream failed: %s", self.name, redact(repr(exc)))
             yield TurnError(f"Could not reach {self.name}.")
             return
-        yield TurnDone(text="".join(parts))
+        yield TurnDone(text="".join(parts), usage=usage)
 
     async def complete(
         self,
@@ -158,4 +163,18 @@ class OpenAICompatProvider:
             resp = await client.post("chat/completions", json=body, headers=self._headers())
             resp.raise_for_status()
             data = resp.json()
-        return Completion(text=str(data["choices"][0]["message"]["content"] or ""))
+        return Completion(
+            text=str(data["choices"][0]["message"]["content"] or ""),
+            usage=_usage(data.get("usage")),
+        )
+
+
+def _usage(raw: Any) -> dict[str, object]:
+    """Token counts in the Claude names, when the server reports them."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, object] = {}
+    for src, dst in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+        if isinstance(raw.get(src), int):
+            out[dst] = raw[src]
+    return out

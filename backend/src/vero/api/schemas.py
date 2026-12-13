@@ -21,6 +21,7 @@ ModelId = Annotated[
 ]
 ToolName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 ObjId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+ThinkingMode = Literal["auto", "quick", "think", "deep"]
 
 
 class In(BaseModel):
@@ -170,6 +171,9 @@ class ModelOut(BaseModel):
 class ModelsOut(BaseModel):
     models: list[ModelOut]
     default: str | None
+    # Local models (usable for Private chats) and the one a new private chat gets.
+    local: list[str] = []
+    private_model: str | None = None
 
 
 # -- presets ------------------------------------------------------------------------------
@@ -179,6 +183,7 @@ class PresetIn(In):
     model: ModelId | None = None
     tools: list[ToolName] = Field(default_factory=list, max_length=50)
     knowledge: list[ObjId] = Field(default_factory=list, max_length=50)
+    mode: ThinkingMode | None = None
 
 
 class PresetPatch(In):
@@ -187,6 +192,7 @@ class PresetPatch(In):
     model: ModelId | None = None
     tools: list[ToolName] | None = Field(default=None, max_length=50)
     knowledge: list[ObjId] | None = Field(default=None, max_length=50)
+    mode: ThinkingMode | None = None
 
 
 class PresetOut(BaseModel):
@@ -196,6 +202,7 @@ class PresetOut(BaseModel):
     model: str | None
     tools: list[str]
     knowledge: list[str]
+    mode: str | None = None
     updated_at: datetime
 
 
@@ -204,25 +211,32 @@ class ChatCreate(In):
     model: ModelId | None = None
     preset_id: ObjId | None = None
     temporary: bool = False
+    private: bool = False
+    mode: ThinkingMode | None = None
 
 
 class ChatPatch(In):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     model: ModelId | None = None
     preset_id: ObjId | None = None
+    mode: ThinkingMode | None = None
+    trust_code: bool | None = None
 
 
 class ChatOut(BaseModel):
     id: str
     title: str
     model: str
+    mode: str = "think"
     preset_id: str | None
     total_cost_usd: float
     created_at: datetime
     updated_at: datetime
     temporary: bool = False
+    private: bool = False
     expires_at: datetime | None = None
     forked_from: str | None = None
+    trust_code: bool = False
 
 
 class MessageOut(BaseModel):
@@ -240,6 +254,10 @@ class MessageOut(BaseModel):
     tool_steps: list[dict[str, Any]] = []
     attachments: list[dict[str, Any]] = []
     sources: list[dict[str, Any]] = []
+    mode: str | None = None
+    reasoning: str | None = None
+    check: dict[str, Any] | None = None
+    route: str | None = None
     created_at: datetime
 
 
@@ -250,6 +268,8 @@ class ChatDetailOut(ChatOut):
     summary: str | None = None
     summary_upto_id: int | None = None
     forked_from_title: str | None = None
+    # A reply is being written right now: follow it with GET /api/chats/{id}/stream.
+    streaming: bool = False
 
 
 class SendIn(In):
@@ -260,6 +280,10 @@ class SendIn(In):
     # Start a new version: the reply this message follows (null: the very start).
     # Leave it out to continue the branch being shown.
     parent_id: int | None = Field(default=None, ge=1)
+    # The artifact the user has open and is asking about (its id is passed to the model).
+    artifact_id: ObjId | None = None
+    # Deep Research: answer with a researched report instead of a normal reply.
+    research: bool = False
 
 
 class RetryIn(In):

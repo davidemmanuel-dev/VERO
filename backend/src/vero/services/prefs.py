@@ -109,6 +109,24 @@ REGISTRY: dict[str, Pref] = {
             "Empty: the server's default model.",
         ),
         Pref(
+            "chat.default_mode", "choice", "think", "Thinking mode for new chats", "Chat",
+            "Auto: Vero picks Quick, Think or Deep for each message. Quick: fastest model, "
+            "no extended thinking. Think: thinks when it helps. Deep: strongest model, thinks "
+            "longer and checks its answer.",
+            choices=("auto", "quick", "think", "deep"),
+        ),
+        Pref(
+            "chat.show_reasoning", "bool", True, "Show a summary of Vero's reasoning", "Chat",
+            "Folded under the reply. Off: the summary isn't asked for or kept.",
+        ),
+        Pref(
+            "chat.self_check", "choice", "deep", "Self-check answers", "Chat",
+            "A second look before you see the answer: one review, and one revision if it finds "
+            "a problem. Deep: Deep-mode replies. Factual: also replies with numbers, code, "
+            "dates or advice (costs more).",
+            choices=("off", "deep", "factual"),
+        ),
+        Pref(
             "chat.tool_steps", "choice", "collapsed", "Tool steps", "Chat",
             "Whether the steps Vero took are shown open or folded.",
             choices=("collapsed", "expanded"),
@@ -121,6 +139,21 @@ REGISTRY: dict[str, Pref] = {
         Pref(
             "memory.enabled", "bool", True, "Memory", "Memory",
             "Let Vero use and suggest saved memories.",
+        ),
+        Pref(
+            "memory.graph_auto_save", "bool", False, "Save graph facts without asking", "Memory",
+            "Off: every fact Vero suggests for your knowledge graph waits for your review. "
+            "On: saved at once (never after Vero read a web page or document).",
+        ),
+        Pref(
+            "voice.read_aloud", "bool", False, "Read replies aloud", "Voice",
+            "Vero speaks its replies as they arrive. Tap the speaker or start talking to "
+            "interrupt.",
+        ),
+        Pref(
+            "voice.keep_recordings", "bool", False, "Keep voice recordings", "Voice",
+            "Off: what you say is turned into text and the recording is thrown away at once. "
+            "On: recordings are kept with the chat (deleted with it).",
         ),
         Pref(
             "shortcuts.enabled", "bool", True, "Keyboard shortcuts", "Keyboard",

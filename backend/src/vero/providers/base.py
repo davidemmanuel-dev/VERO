@@ -29,11 +29,23 @@ class StorageScope:
 
     user_id: str
     conversation_id: str
+    # What the call is for, in the usage records (chat, research, task, title, ...).
+    feature: str = "chat"
 
 
 @dataclass
 class ImageInput:
     """An image attached to the user's message (bytes already validated by type)."""
+
+    name: str
+    media_type: str
+    data: bytes
+
+
+@dataclass
+class DocumentInput:
+    """A PDF attached to the user's message, for providers that read documents natively
+    (pages as images and text). Others get the extracted text instead."""
 
     name: str
     media_type: str
@@ -53,8 +65,14 @@ class ChatRequest:
     # Tool runtime for this turn (None: no tools). Typed loosely to avoid an import cycle.
     runtime: Any = None
     images: list[ImageInput] = field(default_factory=list)
+    documents: list[DocumentInput] = field(default_factory=list)
     # Appended to the system prompt (e.g. the user's saved memories).
     system_extra: str = ""
+    # Thinking mode (services/modes.py). None: the provider's default.
+    thinking: dict[str, Any] | None = None
+    effort: str | None = None
+    # How the model was chosen (the Auto router's decision), for the usage records.
+    route: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +86,14 @@ class TurnDone:
     cost_usd: float | None = None
     session_id: str | None = None  # provider session to resume next time
     usage: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Reasoning:
+    """A summary of the model's thinking, shown folded under the reply if the person asked
+    for it. Never logged or sent to the audit log."""
+
+    text: str
 
 
 @dataclass(frozen=True)
@@ -105,7 +131,14 @@ class ApprovalDone:
 
 
 ProviderEvent = (
-    TextDelta | TurnDone | TurnError | ToolStart | ToolEnd | ApprovalNeeded | ApprovalDone
+    TextDelta
+    | TurnDone
+    | TurnError
+    | ToolStart
+    | ToolEnd
+    | ApprovalNeeded
+    | ApprovalDone
+    | Reasoning
 )
 
 
@@ -113,6 +146,7 @@ ProviderEvent = (
 class Completion:
     text: str
     cost_usd: float | None = None
+    usage: dict[str, object] = field(default_factory=dict)
 
 
 class ChatProvider(Protocol):

@@ -9,7 +9,9 @@ const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "no-referrer" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // The microphone is for voice mode, on this origin only (never frames), opened only when
+  // the user presses the mic button.
+  { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   ...(process.env.VERO_HSTS === "false"
     ? []
@@ -24,7 +26,9 @@ const nextConfig: NextConfig = {
     return [{ source: "/api/:path*", destination: `${apiUrl}/api/:path*` }];
   },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // The artifact frame is the one page meant to be framed (by Vero itself): the API sets
+    // its sandbox CSP and SAMEORIGIN; adding DENY here would block it.
+    return [{ source: "/:path((?!api/artifact-frame$).*)", headers: securityHeaders }];
   },
   turbopack: {
     rules: {

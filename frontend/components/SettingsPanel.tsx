@@ -8,6 +8,8 @@ import {
   downloadExport,
   type Account,
   type AdminUser,
+  type GoogleService,
+  type Integrations,
   type Invite,
   type PermissionMode,
   type PermissionRule,
@@ -18,6 +20,10 @@ import { toolLabel } from "./ToolSteps";
 import { Connections, Hooks } from "./ConnectionsSettings";
 import { Preferences, Provenance, ShareLinks, Shortcuts, Workspace } from "./PreferencesSettings";
 import { usePrefs } from "@/lib/prefs";
+import { SyncSources } from "./SyncSettings";
+import { TelegramAccount } from "./TelegramSettings";
+import { NotificationSettingsForm } from "./Notifications";
+import { ConnectionsList, ToolPolicy } from "./SecurityCenter";
 
 type Props = { user: User; onClose: () => void; onAccountDeleted: () => void };
 
@@ -28,6 +34,106 @@ const primary = "rounded-lg vero-primary px-3 py-1.5 text-sm font-medium text-wh
 const danger = "rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50";
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
+
+const SERVICE_LABEL: Record<string, string> = { email: "Gmail", calendar: "Calendar", drive: "Drive (read-only)" };
+
+function Accounts() {
+  const [info, setInfo] = useState<Integrations | null>(null);
+  const [email, setEmail] = useState(true);
+  const [calendar, setCalendar] = useState(true);
+  const [drive, setDrive] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setInfo(await api.integrations());
+    } catch (e) {
+      setError(errText(e));
+    }
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
+  const g = info?.google;
+  async function connect() {
+    setBusy(true);
+    setError(null);
+    try {
+      const services: GoogleService[] = [
+        ...(email ? (["email"] as const) : []),
+        ...(calendar ? (["calendar"] as const) : []),
+        ...(drive ? (["drive"] as const) : []),
+      ];
+      const { url } = await api.startGoogle(services);
+      window.location.assign(url);
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  }
+  async function disconnect() {
+    if (!confirm("Disconnect Google? Vero will lose access, and the sign-in is revoked at Google.")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.disconnectGoogle();
+      if (!r.revoked) setError("Disconnected here, but Google didn't confirm the revocation. You can also remove Vero in your Google account's security settings.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!g) return <Msg error={error} />;
+  return (
+    <div className="space-y-2 text-sm" aria-label="Google">
+      <Msg error={error} />
+      {!g.available ? (
+        <p className="text-zinc-500">
+          Google isn&apos;t set up on this server. The operator adds a Google OAuth client (VERO_GOOGLE_CLIENT_ID and
+          VERO_GOOGLE_CLIENT_SECRET) to turn it on.
+        </p>
+      ) : g.connected ? (
+        <>
+          <p>
+            Google connected{g.email ? <> as <strong>{g.email}</strong></> : null}:{" "}
+            {g.services.map((s) => SERVICE_LABEL[s] ?? s).join(", ")}.
+          </p>
+          <p className="text-xs text-zinc-500">
+            Vero can search and read these. Sending an email or creating an event always asks you first, showing exactly
+            what will be sent.
+          </p>
+          <button type="button" disabled={busy} onClick={() => void disconnect()} className={btn}>
+            Disconnect Google
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-zinc-500">
+            Connect your own Google account. Vero asks Google only for what you tick, keeps the sign-in encrypted on this
+            server, and asks you before sending or booking anything.
+          </p>
+          <div className="flex flex-wrap gap-4">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={email} onChange={(e) => setEmail(e.target.checked)} /> Gmail
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={calendar} onChange={(e) => setCalendar(e.target.checked)} /> Calendar
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={drive} onChange={(e) => setDrive(e.target.checked)} /> Drive (read-only)
+            </label>
+          </div>
+          <button type="button" disabled={busy || (!email && !calendar && !drive)} onClick={() => void connect()} className={primary}>
+            Connect Google
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -585,8 +691,24 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             <Section title="Keyboard">
               <Shortcuts />
             </Section>
+            <Section title="Connected accounts">
+              <Accounts />
+              <TelegramAccount isOwner={user.role === "owner"} />
+            </Section>
+            <Section title="Notifications">
+              <NotificationSettingsForm />
+            </Section>
+            <Section title="Notes and files">
+              <SyncSources />
+            </Section>
             <Section title="Tools and permissions">
               <ToolsAndPermissions />
+            </Section>
+            <Section title="Access and credentials">
+              <ConnectionsList />
+            </Section>
+            <Section title="Approval policy">
+              <ToolPolicy isOwner={user.role === "owner"} />
             </Section>
             <Section title="Shared chats">
               <ShareLinks />

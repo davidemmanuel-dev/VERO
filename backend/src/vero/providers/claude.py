@@ -23,6 +23,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+import os
 import re
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -33,6 +34,7 @@ from vero.providers.base import (
     Completion,
     ModelInfo,
     ProviderEvent,
+    Reasoning,
     StorageScope,
     TextDelta,
     ToolEnd,
@@ -71,6 +73,13 @@ BUILTIN_DENY = [
 ]  # fmt: skip
 
 
+def prompt_caching_disabled() -> bool:
+    """True when the server's environment turns off the Claude CLI's prompt caching
+    (DISABLE_PROMPT_CACHING): every request then pays full price for its whole prompt."""
+    value = os.environ.get("DISABLE_PROMPT_CACHING", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
 def not_a_command(prompt: str) -> str:
     """The CLI behind the Agent SDK reads a prompt that starts with "/" as one of its own
     slash commands (built-in ones included). A user's message is never a CLI command, so
@@ -94,6 +103,44 @@ def _result_text(content: Any) -> str:
         if isinstance(block, dict) and block.get("type") == "text":
             parts.append(str(block.get("text", "")))
     return "\n".join(parts)
+
+
+def user_content(
+    prompt: str, request: ChatRequest, history: str | None = None
+) -> str | list[dict[str, Any]]:
+    """The user turn: attached PDFs and images first, then the text. When the earlier
+    conversation is replayed, it goes first, as its own block: it is the part that repeats
+    from one turn to the next, so a cached prefix can cover it (prompt caching matches from
+    the start of the prompt)."""
+    if not request.images and not request.documents:
+        return prompt
+    lead: list[dict[str, Any]] = []
+    if history is not None:
+        lead = [{"type": "text", "text": history}]
+        prompt = not_a_command(request.user_message)
+
+    def b64(data: bytes) -> str:
+        return base64.b64encode(data).decode("ascii")
+
+    return [
+        *lead,
+        *(
+            {
+                "type": "document",
+                "source": {"type": "base64", "media_type": d.media_type, "data": b64(d.data)},
+                "title": d.name[:200],
+            }
+            for d in request.documents
+        ),
+        *(
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": i.media_type, "data": b64(i.data)},
+            }
+            for i in request.images
+        ),
+        {"type": "text", "text": prompt},
+    ]
 
 
 async def _one_message(content: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
@@ -141,6 +188,7 @@ _RESULT_ERRORS = {
 
 class ClaudeProvider:
     name = "claude"
+    supports_documents = True  # PDFs go in as document blocks
     supports_tools = True
 
     def __init__(
@@ -175,6 +223,8 @@ class ClaudeProvider:
         partial: bool,
         scope: StorageScope | None = None,
         tooling: dict[str, Any] | None = None,
+        thinking: dict[str, Any] | None = None,
+        effort: str | None = None,
     ) -> Any:
         from claude_agent_sdk import ClaudeAgentOptions
 
@@ -194,6 +244,10 @@ class ClaudeProvider:
             "permission_mode": "dontAsk",
         }
         kwargs.update(tooling or {})
+        if thinking is not None:
+            kwargs["thinking"] = thinking
+        if effort is not None:
+            kwargs["effort"] = effort
         return ClaudeAgentOptions(
             model=model,
             system_prompt=system_prompt,
@@ -283,8 +337,10 @@ class ClaudeProvider:
     # -- streaming chat ------------------------------------------------------------
     async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
         prompt = not_a_command(request.user_message)
+        history = None
         if request.history and not request.resume_session_id:
-            prompt = f"{render_history_block(request.history)}\n\n{request.user_message}"
+            history = render_history_block(request.history)
+            prompt = f"{history}\n\n{request.user_message}"
         rt = request.runtime
         has_tools = rt is not None and (rt.tools or getattr(rt, "agent_defs", None))
         system_prompt = request.system_prompt or DEFAULT_SYSTEM_PROMPT
@@ -300,6 +356,8 @@ class ClaudeProvider:
             partial=True,
             scope=request.scope,
             tooling=self.tooling_for(rt) if has_tools else None,
+            thinking=request.thinking,
+            effort=request.effort,
         )
         # The SDK loop runs in its own task; tool approvals (raised from can_use_tool
         # while that loop waits) and SDK messages share one queue, in arrival order.
@@ -307,22 +365,7 @@ class ClaudeProvider:
         if rt is not None:
             rt.bind(queue.put_nowait)
 
-        content: str | list[dict[str, Any]] = prompt
-        if request.images:
-            content = [
-                *(
-                    {
-                        "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": img.media_type,
-                            "data": base64.b64encode(img.data).decode("ascii"),
-                        },
-                    }
-                    for img in request.images
-                ),
-                {"type": "text", "text": prompt},
-            ]
+        content = user_content(prompt, request, history)
 
         async def pump() -> None:
             try:
@@ -377,6 +420,10 @@ class ClaudeProvider:
                             )
                         elif bkind == "TextBlock" and parent is None:
                             final_blocks.append(block.text)
+                        elif bkind == "ThinkingBlock" and parent is None:
+                            summary = str(getattr(block, "thinking", "") or "").strip()
+                            if summary:
+                                yield Reasoning(summary)
                 elif kind == "UserMessage" and isinstance(msg.content, list):
                     for block in msg.content:
                         if type(block).__name__ == "ToolResultBlock":
@@ -430,7 +477,11 @@ class ClaudeProvider:
                 if type(msg).__name__ == "ResultMessage":
                     if msg.is_error:
                         raise RuntimeError(f"completion failed: {msg.subtype}")
-                    return Completion(text=msg.result or "", cost_usd=msg.total_cost_usd)
+                    return Completion(
+                        text=msg.result or "",
+                        cost_usd=msg.total_cost_usd,
+                        usage=dict(msg.usage or {}),
+                    )
         raise RuntimeError("completion ended without a result")
 
 

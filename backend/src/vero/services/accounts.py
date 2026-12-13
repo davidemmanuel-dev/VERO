@@ -17,6 +17,8 @@ from vero.models import (
     Chunk,
     Conversation,
     Document,
+    GraphEntity,
+    GraphRelation,
     KnowledgeBase,
     Memory,
     Message,
@@ -98,6 +100,9 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "role": m.role,
                 "content": m.content,
                 "model": m.model,
+                "mode": m.mode,
+                "reasoning": m.reasoning,
+                "check": m.check,
                 "status": m.status,
                 "cost_usd": m.cost_usd,
                 "attachments": m.attachments or [],
@@ -121,6 +126,14 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
         select(Memory).where(Memory.user_id == user.id).order_by(Memory.created_at)
     )
     skills = db.scalars(select(Skill).where(Skill.user_id == user.id).order_by(Skill.name))
+    entities = db.scalars(
+        select(GraphEntity).where(GraphEntity.user_id == user.id).order_by(GraphEntity.name)
+    )
+    relations = db.scalars(
+        select(GraphRelation)
+        .where(GraphRelation.user_id == user.id)
+        .order_by(GraphRelation.created_at)
+    )
     links = db.scalars(
         select(ShareLink).where(ShareLink.user_id == user.id).order_by(ShareLink.created_at)
     )
@@ -144,6 +157,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "name": p.name,
                 "system_prompt": p.system_prompt,
                 "model": p.model,
+                "mode": p.mode,
                 "tools": p.tools,
                 "knowledge": p.knowledge,
                 "created_at": _iso(p.created_at),
@@ -156,6 +170,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
                 "id": c.id,
                 "title": c.title,
                 "model": c.model,
+                "mode": c.mode,
                 "preset_id": c.preset_id,
                 "total_cost_usd": c.total_cost_usd,
                 "created_at": _iso(c.created_at),
@@ -212,6 +227,35 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             }
             for m in memories
         ],
+        "knowledge_graph": {
+            "entities": [
+                {
+                    "id": e.id,
+                    "name": e.name,
+                    "kind": e.kind,
+                    "description": e.description,
+                    "status": e.status,
+                    "source": e.source,
+                    "created_at": _iso(e.created_at),
+                }
+                for e in entities
+            ],
+            "relations": [
+                {
+                    "id": r.id,
+                    "subject_id": r.subject_id,
+                    "predicate": r.predicate,
+                    "object_id": r.object_id,
+                    "value": r.value,
+                    "happened_at": _iso(r.happened_at) if r.happened_at else None,
+                    "status": r.status,
+                    "source": r.source,
+                    "conversation_id": r.conversation_id,
+                    "created_at": _iso(r.created_at),
+                }
+                for r in relations
+            ],
+        },
         "skills": [
             {
                 "name": s.name,

@@ -167,6 +167,26 @@ export const IconBranch = (p: P) => (
     <path d="M6 7v10M18 10c0 4-6 3-11.2 7.4" />
   </Svg>
 );
+export const IconGraph = (p: P) => (
+  <Svg {...p}>
+    <circle cx="6" cy="6" r="2.2" />
+    <circle cx="18" cy="8" r="2.2" />
+    <circle cx="9" cy="18" r="2.2" />
+    <path d="M8 6.8l7.9 1M7 8l1.5 7.8M16.6 9.8l-5.9 6.6" />
+  </Svg>
+);
+export const IconClock = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </Svg>
+);
+export const IconEye = (p: P) => (
+  <Svg {...p}>
+    <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </Svg>
+);
 export const IconLayers = (p: P) => (
   <Svg {...p}>
     <path d="M12 3l9 5-9 5-9-5z" />
@@ -176,6 +196,11 @@ export const IconLayers = (p: P) => (
 export const IconChevron = ({ className = "h-3.5 w-3.5", left = false }: P & { left?: boolean }) => (
   <Svg className={className}>
     <path d={left ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} />
+  </Svg>
+);
+export const IconChart = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 20h16M7 16v-5M12 16V7M17 16v-8" />
   </Svg>
 );
 export const IconShare = (p: P) => (
