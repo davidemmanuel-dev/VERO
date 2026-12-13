@@ -90,10 +90,37 @@ export class Vad {
   }
 }
 
+/** Streaming version of downsample(): frame after frame, nothing lost between frames. */
+export class Resampler {
+  private carry = new Float32Array(0);
+  constructor(private readonly from: number, private readonly to = TARGET_RATE) {}
+  push(frame: Float32Array): Int16Array {
+    const input = new Float32Array(this.carry.length + frame.length);
+    input.set(this.carry);
+    input.set(frame, this.carry.length);
+    const ratio = this.from / this.to;
+    const n = Math.floor(input.length / ratio);
+    const out = new Int16Array(n);
+    for (let i = 0; i < n; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += input[j];
+      const v = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
+      out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    this.carry = input.slice(Math.floor(n * ratio));
+    return out;
+  }
+}
+
 type RecorderEvents = {
   onLevel?: (level: number) => void;
   onSpeech?: (e: "start" | "end") => void;
 };
+
+/** 16 kHz 16-bit PCM of the recording as it happens (live transcription). */
+export type PcmSink = (pcm: Int16Array) => void;
 
 /** Microphone capture as raw PCM. Opened only from a user action (see VoiceControls). */
 export class PcmRecorder {
@@ -103,6 +130,7 @@ export class PcmRecorder {
   private chunks: Float32Array[] = [];
   private preroll: Float32Array[] = [];
   private recording = false;
+  private sink: { push: PcmSink; resampler: Resampler } | null = null;
   readonly vad = new Vad();
   rate = 48_000;
 
@@ -126,8 +154,10 @@ export class PcmRecorder {
       this.events.onLevel?.(level);
       const ms = (frame.length / this.rate) * 1000;
       const ev = this.vad.push(level, ms);
-      if (this.recording) this.chunks.push(frame);
-      else {
+      if (this.recording) {
+        this.chunks.push(frame);
+        this.feed(frame);
+      } else {
         this.preroll.push(frame);
         if (this.preroll.length > 4) this.preroll.shift(); // ~350 ms kept before speech starts
       }
@@ -141,9 +171,18 @@ export class PcmRecorder {
     return this.stream !== null;
   }
 
-  start(withPreroll = false): void {
+  /** Also hand the recording out as 16 kHz PCM while it goes on (from start() to stop()). */
+  start(withPreroll = false, sink?: PcmSink): void {
     this.chunks = withPreroll ? [...this.preroll] : [];
+    this.sink = sink ? { push: sink, resampler: new Resampler(this.rate) } : null;
+    for (const c of this.chunks) this.feed(c);
     this.recording = true;
+  }
+
+  private feed(frame: Float32Array): void {
+    if (!this.sink) return;
+    const pcm = this.sink.resampler.push(frame);
+    if (pcm.length) this.sink.push(pcm);
   }
 
   get seconds(): number {
@@ -157,6 +196,7 @@ export class PcmRecorder {
 
   stop(): Blob {
     this.recording = false;
+    this.sink = null;
     const out = this.wav(this.chunks);
     this.chunks = [];
     return out;
@@ -176,6 +216,7 @@ export class PcmRecorder {
   /** Turns the microphone off completely (the browser's recording indicator goes away). */
   close(): void {
     this.recording = false;
+    this.sink = null;
     this.chunks = [];
     this.preroll = [];
     this.node?.disconnect();
@@ -248,10 +289,14 @@ export class Speaker {
   private playing = false;
   private generation = 0;
 
+  private reported = -1;
+
   constructor(
     private readonly mode: SpeakerMode,
     private readonly fetchAudio: (text: string, signal: AbortSignal) => Promise<ArrayBuffer>,
     private readonly onSpeaking: (on: boolean) => void,
+    /** Why Vero couldn't be heard (once per reply), so it never fails in silence. */
+    private readonly onError: (message: string) => void = () => undefined,
   ) {}
 
   /** Call from a click or key press: browsers only allow sound after one. */
@@ -259,6 +304,20 @@ export class Speaker {
     if (this.mode !== "server") return;
     this.ctx ??= new AudioContext();
     void this.ctx.resume();
+  }
+
+  private fail(message: string): void {
+    if (this.reported === this.generation) return;
+    this.reported = this.generation;
+    this.onError(message);
+  }
+
+  /** Sound is allowed: the audio context runs (it starts suspended without a tap). */
+  private async ready(): Promise<boolean> {
+    this.ctx ??= new AudioContext();
+    if (this.ctx.state === "running") return true;
+    await Promise.race([this.ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, 800))]);
+    return (this.ctx.state as string) === "running";
   }
 
   say(sentences: string[]): void {
@@ -302,7 +361,13 @@ export class Speaker {
             this.ctx ??= new AudioContext();
             return this.ctx.decodeAudioData(buf);
           })
-          .catch(() => null),
+          .catch((err: unknown) => {
+            if (!signal.aborted) {
+              const why = err instanceof Error && err.message ? err.message : "the speech service didn't answer";
+              this.fail(`Vero couldn't speak: ${why}`);
+            }
+            return null;
+          }),
       );
     }
   }
@@ -327,7 +392,12 @@ export class Speaker {
       const audio = await this.pending.get(text);
       this.pending.delete(text);
       if (gen !== this.generation) return;
-      if (audio && this.ctx) await this.play(audio);
+      if (audio && (await this.ready())) await this.play(audio);
+      else if (audio) {
+        // The browser is holding sound back until a tap: say so rather than hang.
+        this.fail("Tap the screen once so Vero can speak (the browser blocked sound).");
+        this.queue = [];
+      }
     }
     if (gen === this.generation) void this.next();
   }
@@ -338,7 +408,12 @@ export class Speaker {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.connect(ctx.destination);
-      src.onended = () => resolve();
+      // onended can be lost (a context closed mid-play): never let the queue stall.
+      const guard = setTimeout(() => resolve(), (buffer.duration + 1.5) * 1000);
+      src.onended = () => {
+        clearTimeout(guard);
+        resolve();
+      };
       this.source = src;
       src.start();
     });
@@ -348,7 +423,11 @@ export class Speaker {
     return new Promise((resolve) => {
       if (typeof speechSynthesis === "undefined") return resolve();
       const voice = localVoice();
-      if (!voice) return resolve();
+      if (!voice) {
+        this.fail("This device has no built-in voice for your language, so Vero can't read aloud here.");
+        this.queue = [];
+        return resolve();
+      }
       const u = new SpeechSynthesisUtterance(text);
       u.voice = voice;
       u.onend = () => resolve();

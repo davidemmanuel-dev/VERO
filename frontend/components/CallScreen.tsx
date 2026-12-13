@@ -29,6 +29,8 @@ type Props = {
   onEnd: () => void;
   /** Hang up by itself after this many quiet seconds (a call "Hey Vero" started). */
   idleEnd?: number;
+  /** A problem outside the call screen (e.g. Vero couldn't speak), shown here too. */
+  problem?: string | null;
 };
 
 /** "Bye Vero", "that's all", "thanks, goodbye": hang up instead of sending it. */
@@ -205,9 +207,9 @@ export default function CallScreen(p: Props) {
             Something waits for your approval. End the call to look at it.
           </p>
         )}
-        {error && (
+        {(error || p.problem) && (
           <p role="alert" className="max-w-md text-center text-sm text-red-300">
-            {error}
+            {error || p.problem}
           </p>
         )}
       </div>

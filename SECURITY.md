@@ -729,6 +729,21 @@ shell tools. Vero disables all of that explicitly:
     ID doesn't stop Vero from starting: voice input turns off, and replies use on-device
     voices. *Tests:* `test_elevenlabs_requests_and_no_key_in_errors`,
     `test_elevenlabs_settings`.
+  - **Live words** (`WebSocket /api/voice/live`, ElevenLabs only): the browser streams
+    16 kHz PCM to Vero, which passes it to Scribe realtime with the key in the
+    `xi-api-key` header; the key never reaches the browser. A WebSocket has no CORS
+    preflight and the CSRF check covers HTTP only, so the endpoint itself refuses any
+    `Origin` other than `VERO_PUBLIC_ORIGIN` and needs the session cookie (closed with 1008
+    before anything is sent on). Not in Private chats; per-user rate limit and at most two
+    at once; frames are checked (16-bit, at most 64 KB), the whole utterance is capped at
+    `VERO_VOICE_MAX_SECONDS`, and one connection carries one utterance. Errors name only
+    the service's message type, never its text (which could echo what was said). Audio is
+    kept only with "Keep voice recordings" on, as for uploads. On any failure the app
+    uploads the recording instead. *Tests:* `tests/test_voice_live.py` (against
+    `tests/elevenlabs_standin.py`, which follows the official SDK's protocol).
+  - **Spoken replies** ask the model for a short answer in plain speech, in that one message
+    (not the system prompt); nothing else changes: same tools, same approvals (anything
+    that would change something still waits for your OK), same model.
   - Speech to text never uses the browser's built-in recognition (in Chrome that sends audio
     to Google); only the server's configured service. Reading aloud in the browser uses only
     on-device voices (`localService`), so reply text doesn't go to a browser vendor.

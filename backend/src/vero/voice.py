@@ -17,18 +17,25 @@ user turned on "Keep voice recordings" (api/voice.py).
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import io
+import json
 import logging
 import math
+import re
 import struct
 import wave
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
-from typing import Protocol
-from urllib.parse import quote
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Literal, Protocol
+from urllib.parse import quote, urlencode
 
 import httpx
 from pydantic import SecretStr
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from vero.config import Settings
 from vero.security.redact import redact
@@ -97,6 +104,26 @@ class SpeechToText(Protocol):
     async def transcribe(
         self, audio: bytes, kind: str, language: str | None, prompt: str | None = None
     ) -> str: ...
+
+
+@dataclass(frozen=True)
+class LiveEvent:
+    kind: Literal["partial", "final"]
+    text: str
+
+
+class LiveStream(Protocol):
+    """One utterance, transcribed while it is spoken: PCM in, partial and final text out."""
+
+    async def send(self, pcm: bytes) -> None: ...
+    async def commit(self) -> None: ...
+    def events(self) -> AsyncIterator[LiveEvent]: ...
+
+
+class LiveSpeechToText(Protocol):
+    def session(
+        self, language: str | None, prompt: str | None
+    ) -> AbstractAsyncContextManager[LiveStream]: ...
 
 
 class TextToSpeech(Protocol):
@@ -242,6 +269,7 @@ class ElevenLabsTTS:
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = 60.0
     media_type: str = "audio/mpeg"
+    output_format: str = "mp3_44100_128"  # vero voicecheck asks for pcm_16000
 
     async def speak(self, text: str) -> AsyncIterator[bytes]:
         voice = quote(self.voice_id, safe="")
@@ -253,7 +281,7 @@ class ElevenLabsTTS:
                 c.stream(
                     "POST",
                     f"{self.url.rstrip('/')}/v1/text-to-speech/{voice}/stream",
-                    params={"output_format": "mp3_44100_128"},
+                    params={"output_format": self.output_format},
                     headers={"xi-api-key": self.api_key, "content-type": "application/json"},
                     json={"text": text, "model_id": self.model},
                 ) as r,
@@ -264,6 +292,127 @@ class ElevenLabsTTS:
                     yield chunk
         except httpx.HTTPError as exc:
             raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
+
+
+# -- live transcription (ElevenLabs Scribe realtime) -----------------------------------------
+LIVE_RATE = 16_000  # PCM 16-bit mono, little endian
+MAX_LIVE_KEYTERMS = 50  # realtime limits: 50 terms of at most 20 characters
+_MESSAGE_TYPE = re.compile(r"[a-z_]{1,40}")
+
+
+def live_keyterms(prompt: str | None) -> list[str]:
+    return [t for t in keyterms(prompt) if len(t) <= 20][:MAX_LIVE_KEYTERMS]
+
+
+def _ws_url(url: str) -> str:
+    base = url.rstrip("/")
+    if base.startswith("https://"):
+        return "wss://" + base[len("https://") :]
+    if base.startswith("http://"):
+        return "ws://" + base[len("http://") :]
+    return base
+
+
+@dataclass
+class _ElevenLabsStream:
+    ws: ClientConnection
+
+    async def send(self, pcm: bytes) -> None:
+        await self._send(base64.b64encode(pcm).decode(), commit=False)
+
+    async def commit(self) -> None:
+        await self._send("", commit=True)
+
+    async def _send(self, audio: str, *, commit: bool) -> None:
+        msg = {
+            "message_type": "input_audio_chunk",
+            "audio_base_64": audio,
+            "commit": commit,
+            "sample_rate": LIVE_RATE,
+        }
+        try:
+            await self.ws.send(json.dumps(msg))
+        except ConnectionClosed:
+            # The service may have said why before closing (quota, terms, ...).
+            async for _ in self.events():
+                pass
+            raise VoiceError("Speech service closed the connection") from None
+
+    async def events(self) -> AsyncIterator[LiveEvent]:
+        try:
+            async for raw in self.ws:
+                try:
+                    data = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                kind = str(data.get("message_type", ""))
+                if kind == "partial_transcript":
+                    yield LiveEvent("partial", str(data.get("text", "")))
+                elif kind == "committed_transcript":
+                    yield LiveEvent("final", str(data.get("text", "")).strip())
+                elif kind == "insufficient_audio_activity":
+                    yield LiveEvent("final", "")  # a commit with nothing said
+                elif "error" in kind or "error" in data or kind in _LIVE_FAILURES:
+                    # Only the type: the service's own message could echo what was said.
+                    name = kind if _MESSAGE_TYPE.fullmatch(kind) else "error"
+                    raise VoiceError(f"Speech service error ({name})")
+        except ConnectionClosed:
+            return
+
+
+_LIVE_FAILURES = {
+    "quota_exceeded",
+    "rate_limited",
+    "commit_throttled",
+    "unaccepted_terms",
+    "queue_overflow",
+    "resource_exhausted",
+    "session_time_limit_exceeded",
+    "chunk_size_exceeded",
+    "invalid_request",
+}
+
+
+@dataclass
+class ElevenLabsLive:
+    url: str
+    model: str
+    api_key: str
+    open_timeout: float = 8.0
+    # Tests: connect without the environment's proxy.
+    proxy: str | Literal[True] | None = True
+
+    @asynccontextmanager
+    async def session(self, language: str | None, prompt: str | None) -> AsyncIterator[LiveStream]:
+        params: list[tuple[str, str]] = [
+            ("model_id", self.model),
+            ("audio_format", "pcm_16000"),
+            ("commit_strategy", "manual"),  # the app decides when you've finished
+        ]
+        if language:
+            params.append(("language_code", language))
+        params += [("keyterms", t) for t in live_keyterms(prompt)]
+        url = f"{_ws_url(self.url)}/v1/speech-to-text/realtime?{urlencode(params)}"
+        try:
+            ws = await connect(
+                url,
+                additional_headers={"xi-api-key": self.api_key},
+                open_timeout=self.open_timeout,
+                max_size=1_000_000,
+                user_agent_header="vero",
+                proxy=self.proxy,
+            )
+        except InvalidStatus as exc:
+            code = exc.response.status_code
+            raise VoiceError(f"Speech service error ({code})") from None
+        except (OSError, TimeoutError, InvalidHandshake) as exc:
+            raise VoiceError(f"Speech service unreachable ({type(exc).__name__})") from None
+        try:
+            yield _ElevenLabsStream(ws)
+        finally:
+            await ws.close()
 
 
 class FakeSTT:
@@ -312,10 +461,63 @@ class FakeTTS:
 
 
 @dataclass
+class _FakeStream:
+    """Tests: a word of FakeSTT.TEXT per quarter second of audio, all of it on commit."""
+
+    owner: FakeLive
+    received: int = 0
+    _queue: list[LiveEvent | None] = field(default_factory=list)
+    _wake: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def _put(self, ev: LiveEvent | None) -> None:
+        self._queue.append(ev)
+        self._wake.set()
+
+    async def send(self, pcm: bytes) -> None:
+        before = self.received // 8_000
+        self.received += len(pcm)
+        words = FakeSTT.TEXT.split()
+        if self.received // 8_000 != before:
+            self._put(
+                LiveEvent("partial", " ".join(words[: min(len(words), self.received // 8_000)]))
+            )
+
+    async def commit(self) -> None:
+        self.owner.commits.append(self.received)
+        self._put(LiveEvent("final", FakeSTT.TEXT if self.received >= 4_000 else ""))
+
+    async def events(self) -> AsyncIterator[LiveEvent]:
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+            while self._queue:
+                ev = self._queue.pop(0)
+                if ev is None:
+                    return
+                yield ev
+
+
+class FakeLive:
+    def __init__(self) -> None:
+        self.prompts: list[str | None] = []
+        self.commits: list[int] = []
+
+    @asynccontextmanager
+    async def session(self, language: str | None, prompt: str | None) -> AsyncIterator[LiveStream]:
+        self.prompts.append(prompt)
+        stream = _FakeStream(self)
+        try:
+            yield stream
+        finally:
+            stream._put(None)
+
+
+@dataclass
 class Voice:
     stt: SpeechToText | None
     tts: TextToSpeech | None
     tts_mode: str  # off | browser | server
+    live: LiveSpeechToText | None = None  # words while you speak (ElevenLabs only)
 
 
 def _elevenlabs_key(settings: Settings, own: SecretStr | None) -> str | None:
@@ -325,10 +527,15 @@ def _elevenlabs_key(settings: Settings, own: SecretStr | None) -> str | None:
 
 def build_voice(settings: Settings) -> Voice:
     stt: SpeechToText | None = None
+    live: LiveSpeechToText | None = None
     if settings.voice_stt == "elevenlabs":
         el_key = _elevenlabs_key(settings, settings.voice_stt_api_key)
         if el_key:
             stt = ElevenLabsSTT(settings.elevenlabs_url, settings.elevenlabs_stt_model, el_key)
+            if settings.elevenlabs_live:
+                live = ElevenLabsLive(
+                    settings.elevenlabs_url, settings.elevenlabs_live_model, el_key
+                )
         else:
             log.warning("VERO_VOICE_STT=elevenlabs needs VERO_ELEVENLABS_API_KEY: voice input off")
     elif settings.voice_stt == "openai":
@@ -337,6 +544,7 @@ def build_voice(settings: Settings) -> Voice:
         stt = OpenAISTT(settings.voice_stt_url, settings.voice_stt_model, secret)
     elif settings.voice_stt == "fake" and settings.enable_fake_provider:
         stt = FakeSTT()
+        live = FakeLive()
     tts: TextToSpeech | None = None
     mode = "browser" if settings.voice_tts == "browser" else "off"
     if settings.voice_tts == "openai":
@@ -366,7 +574,7 @@ def build_voice(settings: Settings) -> Voice:
     elif settings.voice_tts == "fake" and settings.enable_fake_provider:
         tts = FakeTTS()
         mode = "server"
-    return Voice(stt, tts, mode)
+    return Voice(stt, tts, mode, live)
 
 
 def safe_error(exc: Exception) -> str:

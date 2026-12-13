@@ -20,6 +20,8 @@ type Props = {
   onTranscript: (text: string) => void;
   onInterrupt: () => void;
   onError: (message: string) => void;
+  /** A tap on the mic or Hands-free: the moment the browser allows Vero to make sound. */
+  onActivate?: () => void;
 };
 
 function MicIcon({ className = "h-5 w-5" }: { className?: string }) {
@@ -31,7 +33,7 @@ function MicIcon({ className = "h-5 w-5" }: { className?: string }) {
   );
 }
 
-export default function VoiceControls({ status, conversationId, disabled, speaking, interruptible, onTranscript, onInterrupt, onError }: Props) {
+export default function VoiceControls({ status, conversationId, disabled, speaking, interruptible, onTranscript, onInterrupt, onError, onActivate }: Props) {
   const { mode, recording, transcribing, live, level, interrupted, begin: start, finish, listen, close } = useVoiceInput({
     status,
     conversationId,
@@ -45,11 +47,13 @@ export default function VoiceControls({ status, conversationId, disabled, speaki
 
   async function begin() {
     if (disabled && !interruptible) return;
+    onActivate?.();
     await start();
   }
 
   async function toggleHandsFree() {
     if (mode === "handsfree") return close();
+    onActivate?.();
     await listen();
   }
 
@@ -64,7 +68,7 @@ export default function VoiceControls({ status, conversationId, disabled, speaki
             ))}
           </svg>
           <span className="min-w-0 flex-1 truncate" data-testid="voice-transcript">
-            {transcribing ? "Turning your words into text…" : live ? live : recording ? (interrupted ? "You interrupted Vero. Listening…" : "Listening…") : "Hands-free is on. Just start talking."}
+            {transcribing ? "Turning your words into text…" : live ? (interrupted && recording ? `You interrupted Vero: ${live}` : live) : recording ? (interrupted ? "You interrupted Vero. Listening…" : "Listening…") : "Hands-free is on. Just start talking."}
           </span>
           {mode === "handsfree" && (
             <button type="button" onClick={close} className="rounded-lg px-2 py-0.5 text-zinc-300 hover:bg-white/10">
