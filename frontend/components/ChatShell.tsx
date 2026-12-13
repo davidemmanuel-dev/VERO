@@ -61,6 +61,7 @@ import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import ArtifactPanel, { ARTIFACT_REF } from "./ArtifactPanel";
 import VoiceControls from "./VoiceControls";
+import CallScreen from "./CallScreen";
 import { SentenceChunker, Speaker } from "@/lib/voice";
 import Orb from "./Orb";
 import {
@@ -362,6 +363,21 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     return () => speakerRef.current?.stop();
   }, []);
   const stopSpeaking = useCallback(() => speakerRef.current?.stop(), []);
+  // Call Vero: the full-screen hands-free call. "started": begun by a tap, so sound and the
+  // microphone may start (a home-screen shortcut opens it and asks for that tap).
+  const [call, setCall] = useState<{ open: boolean; started: boolean }>({ open: false, started: false });
+  const startCall = useCallback(() => {
+    speakerRef.current?.unlock(); // a tap: the browser allows sound now
+    setCall({ open: true, started: true });
+  }, []);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("call") !== "1") return;
+    url.searchParams.delete("call");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCall({ open: true, started: false });
+  }, []);
   // Deep Research: the composer's Research switch, when the server offers it.
   const [research, setResearch] = useState<ResearchStatus | null>(null);
   const [researchOn, setResearchOn] = useState(false);
@@ -2112,7 +2128,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               placeholder={dragOver ? "Drop files to attach them" : researchOn ? "What should Vero research?" : "Ask Vero anything…"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
             />
-            <div className="flex items-center gap-1.5 px-1">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-1">
               <button
                 type="button"
                 aria-label="Attach files"
@@ -2177,7 +2193,20 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 </button>
               )}
               <span className="flex-1" />
-              {voice?.stt && !isPrivate && (
+              {voice?.stt && voice.tts !== "off" && !isPrivate && (
+                <button
+                  type="button"
+                  onClick={startCall}
+                  aria-label="Call Vero"
+                  title="Call Vero: a hands-free voice call in this chat. Talk, pause, and Vero answers aloud."
+                  className="vero-chip inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-4 w-4">
+                    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />
+                  </svg>
+                </button>
+              )}
+              {voice?.stt && !isPrivate && !call.open && (
                 <VoiceControls
                   status={voice}
                   conversationId={activeId}
@@ -2192,7 +2221,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   onError={(m) => setError(m)}
                 />
               )}
-              <span className="hidden text-[11px] text-zinc-500 md:inline">
+              <span className="hidden min-w-0 truncate text-[11px] text-zinc-500 md:inline">
                 {enterToSend
                   ? "Enter to send · Shift+Enter for a new line"
                   : `${showCombo("Mod+Enter")} to send · Enter for a new line`}
@@ -2358,6 +2387,25 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">{passage.text}</p>
           </div>
         </div>
+      )}
+      {call.open && voice?.stt && (
+        <CallScreen
+          status={voice}
+          conversationId={activeId}
+          speaking={speaking}
+          busy={sending}
+          waiting={approvals.length > 0}
+          lastHeard={[...messages].reverse().find((m) => m.role === "user")?.content ?? ""}
+          lastReply={[...messages].reverse().find((m) => m.role === "assistant")?.content ?? ""}
+          started={call.started}
+          onStart={startCall}
+          onTranscript={(t) => void sendSpoken(t)}
+          onInterrupt={() => {
+            stopSpeaking();
+            stopReplying();
+          }}
+          onEnd={() => setCall({ open: false, started: false })}
+        />
       )}
       {shareOpen && active && (
         <ShareDialog chatId={active.id} title={active.title} onClose={() => setShareOpen(false)} />

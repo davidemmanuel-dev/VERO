@@ -53,3 +53,38 @@ test("voice: hands-free hears speech by itself and talking over Vero interrupts 
   await page.getByTestId("voice-live").getByRole("button", { name: "Turn off" }).click();
   await expect(page.getByRole("button", { name: "Hands-free" })).toHaveAttribute("aria-pressed", "false");
 });
+
+test("voice: Call Vero opens a hands-free call screen, hears you, replies, and hangs up", async ({ page }) => {
+  await signIn(page, "owner");
+  await newChat(page);
+  await page.getByRole("button", { name: "Call Vero" }).click();
+  const call = page.getByRole("dialog", { name: "Call with Vero" });
+  await expect(call).toBeVisible();
+  await expect(call.getByTestId("call-clock")).toBeVisible();
+
+  // The fake microphone speaks by itself: no button to hold, the call hears it and answers.
+  await expect(call.getByTestId("call-heard")).toContainText(HEARD, { timeout: 30_000 });
+  await expect(call.getByTestId("call-reply")).toContainText(`Echo: ${HEARD}`, { timeout: 30_000 });
+
+  // Mute stops listening without ending the call.
+  const mute = call.getByRole("button", { name: "Mute" });
+  await mute.click();
+  await expect(call.getByRole("button", { name: "Unmute" })).toHaveAttribute("aria-pressed", "true");
+  await expect(call.getByTestId("call-state")).toHaveText("Muted");
+
+  await call.getByRole("button", { name: "End call" }).click();
+  await expect(call).toHaveCount(0);
+  // The conversation keeps what was said during the call.
+  await expect(page.locator('article[data-role="assistant"]').first()).toContainText(`Echo: ${HEARD}`);
+});
+
+test("voice: the app shortcut opens the call screen and waits for a tap to start", async ({ page }) => {
+  await signIn(page, "owner");
+  await page.goto("/?call=1");
+  const call = page.getByRole("dialog", { name: "Call with Vero" });
+  await expect(call).toBeVisible();
+  await expect(call.getByRole("button", { name: "Start call" })).toBeVisible();
+  await expect(page).not.toHaveURL(/call=1/);
+  await call.getByRole("button", { name: "Cancel" }).click();
+  await expect(call).toHaveCount(0);
+});
