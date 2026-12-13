@@ -86,3 +86,71 @@ def test_a_spoken_turn_uses_the_voice_model_you_choose(app: FastAPI, owner: Test
     made.clear()
     send(owner, cid, "and typed?")
     assert made[0].options.model == "claude-opus-5-5"
+
+
+def _claude(app: FastAPI, reply: str = "Hey!") -> list[FakeSDKClient]:
+    claude, _ = app.state.registry.resolve("claude:claude-opus-5-5")
+    made: list[FakeSDKClient] = []
+
+    def factory(options: Any) -> FakeSDKClient:
+        c = FakeSDKClient(options, [result(result=reply)])
+        made.append(c)
+        return c
+
+    claude._client_factory = factory
+    return made
+
+
+def test_a_spoken_reply_starts_claude_for_the_next_turn(app: FastAPI, owner: TestClient) -> None:
+    made = _claude(app)
+    cid = new_chat(owner, model="claude:claude-opus-5-5", mode="think")
+    send(owner, cid, "how you doing", spoken=True)
+    # Started for the next turn: same setup, resuming this turn's session, no message yet.
+    spare = [
+        c for c in made if c.options.resume == "sess-123" and c.options.include_partial_messages
+    ]
+    assert len(spare) == 1 and spare[0].prompts == []
+    # Its tools reach no turn until one claims it.
+    ask = spare[0].options.can_use_tool
+    assert ask is not None
+    denied = owner.portal.call(ask, "mcp__vero__nothing", {}, None)  # type: ignore[union-attr]
+    assert "No turn is running" in denied.message
+    # The next spoken turn runs in it, and starts one for the turn after.
+    send(owner, cid, "what's next", spoken=True)
+    assert spare[0].prompts and spare[0].prompts[0].endswith("what's next")
+    assert not [c for c in made if c is not spare[0] and "what's next" in "".join(c.prompts)]
+    # The claiming turn's own tools answer now.
+    denied = owner.portal.call(ask, "mcp__vero__nothing", {}, None)  # type: ignore[union-attr]
+    assert "not available in this chat" in denied.message
+
+
+def test_a_typed_turn_starts_nothing_ahead(app: FastAPI, owner: TestClient) -> None:
+    made = _claude(app)
+    cid = new_chat(owner, model="claude:claude-opus-5-5", mode="think")
+    send(owner, cid, "typed")
+    assert not [c for c in made if c.options.resume == "sess-123"]
+
+
+def test_an_unused_pre_start_stops_itself(
+    app: FastAPI, owner: TestClient, monkeypatch: Any
+) -> None:
+    import asyncio
+    import time
+
+    from vero.providers import claude as claude_mod
+
+    monkeypatch.setattr(claude_mod, "SPARE_IDLE_S", 0.2)
+    _claude(app)
+    provider, _ = app.state.registry.resolve("claude:claude-opus-5-5")
+    cid = new_chat(owner, model="claude:claude-opus-5-5", mode="think")
+    send(owner, cid, "hi", spoken=True)
+    assert len(provider._spares) == 1
+    deadline = time.monotonic() + 5
+    while provider._spares and time.monotonic() < deadline:
+        owner.portal.call(asyncio.sleep, 0.05)
+    assert provider._spares == {}
+    # A turn that doesn't match (here: typed, another setup) stops the conversation's spare.
+    send(owner, cid, "again", spoken=True)
+    assert len(provider._spares) == 1
+    send(owner, cid, "now typed")
+    assert provider._spares == {}
