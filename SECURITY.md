@@ -146,6 +146,15 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     read-only events request before the run, by the server, not a tool the model calls.
     Event titles are fenced as data like every other fact; without a connection (or on
     any error) the check-in just leaves the calendar out.
+  - **Agenda** (`GET /api/today/agenda`): the same read-only calendar request and meeting
+    prep, shown on the user's own screen with no model involved, so sensitive memories are
+    included there. Loaded once per opening of the Today panel.
+  - **Unread email in the check-in** is off by default (preference `review.inbox`). On,
+    the check-in lists the sender and subject of up to 10 unread inbox messages from the
+    last day: messages are fetched with `format=metadata` (From and Subject only), never
+    the body. A sender or subject that the injection detector flags is left out and only
+    counted. The check-in's model has no tools, so even a subject that slips through can
+    only change the wording, not cause an action.
   - **Meeting prep** links each event to the user's *own* open follow-ups, to-dos and
     memories that name the people in it (attendees and names in the title). It is a local
     word match: nothing about the attendees is looked up online, sensitive memories are
@@ -166,7 +175,7 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   - **Trust levels** are a view over the owner-only tool policy: one setting per area sets
     each of its tools. "Go ahead" can't allow a protected tool (the server refuses it);
     those stay "always asks", and only "Never" changes them (to blocked).
-  - *Tests:* `tests/test_chief.py` (12), `tests/test_morning_calendar.py` (4: today's
+  - *Tests:* `tests/test_chief.py` (12), `tests/test_morning_calendar.py` (6: the agenda endpoint; unread email only when turned on, headers only, flagged subjects left out; today's
     events listed, only GET requests; no calendar, no request; meeting prep links only
     related notes, sensitive ones only for the local model; names from attendees/title), `e2e/today.spec.ts`,
     `e2e/trust.spec.ts`.

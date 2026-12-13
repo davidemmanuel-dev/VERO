@@ -10,6 +10,7 @@ import {
   api,
   type FollowUp,
   type Goal,
+  type PrefItem,
   type Reviews,
   type ScheduledTask,
   type Suggestion,
@@ -60,12 +61,49 @@ function ago(iso: string | null): string {
   return days <= 0 ? "progress today" : days === 1 ? "progress yesterday" : `last progress ${days} days ago`;
 }
 
+type Agenda = { connected: boolean; events: { text: string; prep: string[] }[] };
+
+function AgendaSection({ agenda }: { agenda: Agenda | null }) {
+  return (
+    <section aria-label="Agenda" className="space-y-2">
+      <h3 className="text-sm font-semibold text-zinc-200">Agenda</h3>
+      {agenda === null ? (
+        <p className="text-sm text-zinc-500">Loading your day…</p>
+      ) : !agenda.connected ? (
+        <p className="text-sm text-zinc-500">
+          Connect Google Calendar in Settings to see today&apos;s events here, with notes on who you&apos;re meeting.
+        </p>
+      ) : agenda.events.length === 0 ? (
+        <p className="text-sm text-zinc-500">Nothing on your calendar today.</p>
+      ) : (
+        <ul className="space-y-1">
+          {agenda.events.map((e, i) => (
+            <li key={i} className="rounded-xl bg-white/[0.03] px-3 py-2 text-sm text-zinc-200">
+              {e.text}
+              {e.prep.length > 0 && (
+                <ul aria-label="Prep" className="mt-1 space-y-0.5 text-xs text-zinc-400">
+                  {e.prep.map((p, j) => (
+                    <li key={j}>· {p}</li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function MorningSetting({
   reviews,
+  inbox,
   busy,
   act,
 }: {
   reviews: Reviews | null;
+  /** The "unread email in the check-in" preference (off unless you turn it on). */
+  inbox: PrefItem | null;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
 }) {
@@ -100,6 +138,22 @@ function MorningSetting({
           className={small}
         />
       </div>
+      {inbox && (
+        <label className="flex items-start gap-2 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={inbox.value === true}
+            disabled={busy || !!inbox.locked_by}
+            onChange={(e) => void act(() => api.setPref("review.inbox", e.target.checked))}
+          />
+          <span>
+            <span className="text-zinc-200">Include unread email</span>: who wrote and the subject, from the last day
+            (never the message itself). Needs Gmail connected.
+            {inbox.locked_by && " Set by the owner."}
+          </span>
+        </label>
+      )}
     </section>
   );
 }
@@ -488,6 +542,8 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
   const [followUps, setFollowUps] = useState<FollowUp[] | null>(null);
   const [briefing, setBriefing] = useState<ScheduledTask | null | undefined>(undefined);
   const [canSearch, setCanSearch] = useState(false);
+  const [inboxPref, setInboxPref] = useState<PrefItem | null>(null);
+  const [agenda, setAgenda] = useState<Agenda | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -510,6 +566,10 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
         .toolSettings()
         .then((ts) => setCanSearch(ts.tools.some((x) => x.name === "web_search")))
         .catch(() => setCanSearch(false));
+      api
+        .prefs()
+        .then((p) => setInboxPref(p.items.find((x) => x.key === "review.inbox") ?? null))
+        .catch(() => setInboxPref(null));
       setSuggestions(s);
       setGoals(g);
       setKinds(k);
@@ -524,6 +584,13 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+  useEffect(() => {
+    // Once per opening: it asks Google, so not after every click.
+    api
+      .todayAgenda(localZone())
+      .then(setAgenda)
+      .catch(() => setAgenda({ connected: false, events: [] }));
+  }, []);
 
   const act = useCallback(
     async (fn: () => Promise<unknown>): Promise<boolean> => {
@@ -622,6 +689,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
           </p>
         )}
 
+        <AgendaSection agenda={agenda} />
         <section aria-label="Suggestions" className="space-y-2">
           <h3 className="text-sm font-semibold text-zinc-200">
             Suggestions{suggestions && suggestions.length > 0 ? ` (${suggestions.length})` : ""}
@@ -666,7 +734,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
           )}
         </section>
 
-        {reviews !== null && <MorningSetting key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
+        {reviews !== null && <MorningSetting inbox={inboxPref} key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
 
         {briefing !== undefined && (
           <NewsBriefing
