@@ -195,3 +195,55 @@ async def test_openai_compatible_requests_and_no_key_in_errors() -> None:
     with pytest.raises(VoiceError) as err:
         await stt_down.transcribe(b"RIFF", "wav", None)
     assert "sk-secret" not in str(err.value)
+
+
+# -- your own words ---------------------------------------------------------------------------
+def test_names_are_hinted_and_corrections_applied(
+    app: FastAPI, owner: TestClient, voice: Voice
+) -> None:
+    from vero.models import GraphEntity, User
+
+    with app.state.db.session() as db:
+        uid = db.scalar(select(User.id).where(User.username == "owner"))
+        for name, kind, status in (("Adaeze", "person", "active"), ("Apollo", "project", "active"),
+                                   ("Secret plan", "person", "pending"),
+                                   ("Ship it", "goal", "active")):  # fmt: skip
+            db.add(GraphEntity(user_id=uid, name=name, kind=kind, status=status, source="user"))
+        db.commit()
+    for bad in ({"heard": "x\x07y", "meant": "y"}, {"heard": "<b>", "meant": "y"},
+                {"heard": "same", "meant": "Same"}):  # fmt: skip
+        assert owner.post("/api/voice/words", json=bad).status_code in (400, 422), bad
+    r = owner.post("/api/voice/words", json={"heard": "test microphone", "meant": "Tolu's mic"})
+    assert r.status_code == 201
+    wid = r.json()["id"]
+
+    r = _say(owner, _wav())
+    assert r.json()["text"] == "Hello Vero, this is the Tolu's mic."
+    prompt = voice.stt.prompts[-1]  # type: ignore[union-attr]
+    assert prompt is not None
+    assert prompt.startswith("Tolu's mic") and "Adaeze" in prompt and "Apollo" in prompt
+    assert "Secret plan" not in prompt and "Ship it" not in prompt  # unreviewed; not a name
+
+    owner.put("/api/settings/voice.name_hints", json={"value": False})
+    _say(owner, _wav())
+    assert voice.stt.prompts[-1] == "Tolu's mic"  # type: ignore[union-attr]
+
+    make_user(app, "bea", "correct horse battery staple bea")
+    bea = login(app, "bea", "correct horse battery staple bea")
+    assert bea.get("/api/voice/words").json() == []
+    assert bea.delete(f"/api/voice/words/{wid}").status_code == 404
+    assert _say(bea, _wav()).json()["text"] == FakeSTT.TEXT
+    assert voice.stt.prompts[-1] is None  # type: ignore[union-attr]
+    assert owner.delete(f"/api/voice/words/{wid}").status_code == 204
+
+
+async def test_the_prompt_reaches_the_speech_service() -> None:
+    seen: list[bytes] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.content)
+        return httpx.Response(200, json={"text": "ok"})
+
+    stt = OpenAISTT("https://stt.example/v1", "whisper-1", "k", httpx.MockTransport(handler))
+    assert await stt.transcribe(b"RIFF", "wav", "en", "Adaeze, Apollo") == "ok"
+    assert b'name="prompt"' in seen[-1] and b"Adaeze, Apollo" in seen[-1]

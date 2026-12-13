@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from vero.api.deps import current_user, get_db
-from vero.api.schemas import In
+from vero.api.schemas import In, ObjId
 from vero.models import Notification, PushSubscription, ScheduledTask, TelegramLink, User, Watcher
 from vero.notify.service import CHANNELS, NotifyError, NotifyService, one_line, valid_hhmm
 from vero.notify.webpush import allowed_endpoint, unb64u
@@ -60,6 +60,19 @@ class SettingsOut(BaseModel):
     calls_enabled: bool = False
     call_at_night: bool = False
     call_name: str = ""
+    call_details: bool = True
+
+
+class NeedsOut(BaseModel):
+    id: str
+    kind: str
+    level: str
+    title: str
+    body: str
+    link: str
+    created_at: datetime
+    call: str | None  # placed | answered | missed | unknown
+    can_call_again: bool
 
 
 class SettingsIn(In):
@@ -70,6 +83,7 @@ class SettingsIn(In):
     calls_enabled: bool | None = None
     call_at_night: bool | None = None
     call_name: str | None = Field(default=None, max_length=40)
+    call_details: bool | None = None
 
 
 class PhoneIn(In):
@@ -168,6 +182,7 @@ def _settings_out(request: Request, db: Session, user: User) -> SettingsOut:
         calls_enabled=s.calls_enabled,
         call_at_night=s.call_at_night,
         call_name=s.call_name or "",
+        call_details=s.call_details,
     )
 
 
@@ -212,6 +227,8 @@ def put_settings(
             s.calls_enabled = body.calls_enabled
         if body.call_at_night is not None:
             s.call_at_night = body.call_at_night
+        if body.call_details is not None:
+            s.call_details = body.call_details
         if body.call_name is not None:
             s.call_name = one_line(body.call_name, 40)
         if {"calls_enabled", "call_at_night"} & fields:
@@ -314,6 +331,58 @@ def verify_email(
         db.commit()  # count the attempt
         raise HTTPException(400, str(exc)) from None
     audit(db, user.id, "notify.email_verified")
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/needs", response_model=list[NeedsOut])
+def needs_you(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> list[NeedsOut]:
+    """Urgent and important alerts, and missed calls, not yet acknowledged."""
+    svc = _svc(request)
+    calls = svc.can_call(svc.prefs(db, user.id))
+    out = [
+        NeedsOut(
+            id=n.id,
+            kind=n.kind,
+            level=n.level,
+            title=n.title,
+            body=n.body,
+            link=n.link,
+            created_at=n.created_at,
+            call=n.call_status,
+            can_call_again=calls and not n.delivered.get("recall"),
+        )
+        for n in svc.needs_you(db, user.id)
+    ]
+    db.commit()
+    return out
+
+
+@router.post("/{nid}/ack", status_code=204)
+def acknowledge(
+    nid: ObjId, request: Request, user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    try:
+        _svc(request).ack(db, user.id, nid)
+    except NotifyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/{nid}/call-again", status_code=204)
+def call_again(
+    nid: ObjId, request: Request, user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> Response:  # fmt: skip
+    try:
+        _svc(request).call_again(db, user.id, nid)
+    except NotifyError as exc:
+        raise HTTPException(404 if str(exc) == "Not found" else 400, str(exc)) from None
+    audit(db, user.id, "notify.call_again", notification=nid)
     db.commit()
     return Response(status_code=204)
 

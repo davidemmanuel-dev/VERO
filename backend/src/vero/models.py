@@ -970,6 +970,17 @@ class Notification(Base):
     pending: Mapped[list[str]] = mapped_column(JSON, default=list)
     delivered: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    # normal | important (a call if not seen within ESCALATE_AFTER) | urgent (a call now)
+    level: Mapped[str] = mapped_column(String(10), default="normal")
+    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When an unseen important alert turns into a call; when a missed one calls again.
+    escalate_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recall_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The call placed for it, and how it ended (answered | missed | …), asked of the
+    # provider afterwards (no webhook).
+    call_sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    call_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PushSubscription(Base):
@@ -1016,6 +1027,22 @@ class NotifySettings(Base):
     call_at_night: Mapped[bool] = mapped_column(Boolean, default=False)
     # What Vero calls you on the phone ("Jordan"); empty: "there".
     call_name: Mapped[str] = mapped_column(String(40), default="")
+    # Say what it's about (off: only "something needs you", e.g. for voicemail).
+    call_details: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class VoiceWord(Base):
+    """A word speech-to-text keeps getting wrong for this user: "heard" is replaced with
+    "meant" in every transcript, and "meant" is given to the speech service as a hint."""
+
+    __tablename__ = "voice_words"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    heard: Mapped[str] = mapped_column(String(60))
+    meant: Mapped[str] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class UsageEvent(Base):

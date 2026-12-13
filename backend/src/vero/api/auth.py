@@ -172,11 +172,12 @@ def register(
     return _user_out(user)
 
 
-def _notifier(request: Request) -> alerts.Notify:
+def _notifier(request: Request, level: str = "important") -> alerts.Notify:
+    """Security alerts are important: a call if unseen for 10 minutes (if calls are on)."""
     notify = request.app.state.notify
 
     def send(db: Session, uid: str, title: str, body: str, link: str) -> object:
-        return notify.notify(db, uid, "security", title, body, link=link)
+        return notify.notify(db, uid, "security", title, body, link=link, level=level)
 
     return send
 
@@ -194,7 +195,11 @@ def _failed_alert(request: Request, db: Session, user: User | None) -> None:
     try:
         db.flush()
         alerts.on_login_failed(
-            db, _notifier(request), request.app.state.settings, user, client_ip(request)
+            db,
+            _notifier(request, "urgent" if user is not None else "important"),
+            request.app.state.settings,
+            user,
+            client_ip(request),
         )
     except Exception:
         log.exception("failed-login alert failed")

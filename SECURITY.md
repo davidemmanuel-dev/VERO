@@ -184,6 +184,21 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     so the server needs no public webhook. The words do pass through Twilio and the phone
     network, which the settings page says. The auth token is a `SecretStr` and errors show
     only the HTTP status. *Tests:* `tests/test_calls.py` (9).
+  - **Call escalation:** "important" alerts (new device, failed backup, budget used up,
+    unusual spend, failed sign-ins for unknown names) become a call only if not seen within
+    10 minutes (opening the bell or "Got it" counts as seen); failed sign-ins on a real
+    account are "urgent". A gap of 30 minutes between calls and the 3-a-day cap apply on
+    top. Missed calls are found by reading the call back from the provider (outbound GET,
+    no webhook); "Call me again" works once per alert. "Say what it's about" off makes
+    every call say only "something needs you", for voicemail. Only the owner of an alert
+    can acknowledge it or ask for a call back (another user's id is "not found").
+    *Tests:* `tests/test_calls.py` (13 in all).
+  - **Voice hints:** the speech service, which already hears the recording, also gets the
+    names of reviewed (active, unflagged) people, projects, places and organisations from
+    the user's own graph, up to 600 characters, and their corrected words. A setting turns
+    the graph names off. Corrections are the user's own words, checked against a plain
+    character set, applied as whole-word replacements, per user, and exported.
+    *Tests:* `tests/test_voice.py`.
   - **"When X, then" tasks** wait for an event instead of a time: a reply from someone
     you're waiting on, or a watcher seeing what it watches for. The follow-up or watcher must
     be the user's own (checked on create; another user's is "not found"), and a reply task

@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type PrefItem, type ShareLink } from "@/lib/api";
 import { comboOf, showCombo, SOURCE_LABEL, usePrefs } from "@/lib/prefs";
+import { VoiceWords } from "./VoiceWords";
+
 
 const field =
   "rounded-lg border border-zinc-700 bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-blue-500 disabled:opacity-50";
@@ -182,7 +184,7 @@ function Control({
 }
 
 // -- your settings ----------------------------------------------------------------------
-const MINE_GROUPS = ["Appearance", "Chat"];
+const MINE_GROUPS = ["Appearance", "Chat", "Voice"];
 
 export function Preferences() {
   const { prefs, error, set, reset } = usePrefs();
@@ -233,6 +235,7 @@ export function Preferences() {
                 </div>
               </div>
             ))}
+          {g === "Voice" && <VoiceWords />}
         </div>
       ))}
       {msg && (

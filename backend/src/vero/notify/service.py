@@ -60,6 +60,11 @@ EMAIL_RE = re.compile(r"^[^@\s\"<>,;]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 # Urgent calls: at most this many in a day (a runaway rule can't ring all night), and a
 # number is tried once per alert (an unanswered call isn't repeated).
 MAX_CALLS_PER_DAY = 3
+CALL_GAP = timedelta(minutes=30)  # at most one call per half hour
+# An important alert nobody has seen (bell opened, or "Got it") becomes a call.
+ESCALATE_AFTER = timedelta(minutes=10)
+RECALL_AFTER = timedelta(minutes=15)  # "Call me again in 15 minutes"
+LEVELS = ("normal", "important", "urgent")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 EmailSender = Callable[[str, str, str], Awaitable[None]]
@@ -183,14 +188,17 @@ class NotifyService:
         body: str = "",
         link: str = "/",
         channels: list[str] | None = None,
-        urgent: bool = False,
+        level: str = "normal",
     ) -> Notification:
-        """Adds a notification (the caller commits) and wakes the sender. `urgent`: also a
-        phone call, if the user turned calls on and confirmed their number."""
+        """Adds a notification (the caller commits) and wakes the sender. `level`
+        "urgent": also a phone call now; "important": a call if it isn't seen within
+        ESCALATE_AFTER. Calls only if the user turned them on and confirmed their number."""
         s = self.prefs(db, user_id)
         wanted = s.channels if channels is None else channels
         pending = [c for c in dict.fromkeys(wanted) if c in self.channels_available()]
-        if urgent and self.can_call(s):
+        level = level if level in LEVELS else "normal"
+        calls = self.can_call(s)
+        if level == "urgent" and calls:
             pending.append("call")
         if not link.startswith("/") or link.startswith("//"):
             link = "/"
@@ -203,6 +211,10 @@ class NotifyService:
             pending=pending,
             delivered={},
             attempts=0,
+            level=level,
+            escalate_at=(
+                datetime.now(UTC) + ESCALATE_AFTER if level == "important" and calls else None
+            ),
         )
         db.add(n)
         db.flush()
@@ -228,7 +240,7 @@ class NotifyService:
         """Only for an urgent follow-up: the user asked to hear at once."""
         self.notify(db, f.user_id, "reply", f"{f.who} replied",
                     f"About: {f.what}. Vero didn't open the email.", "/?panel=today",
-                    urgent=True)  # fmt: skip
+                    level="urgent")  # fmt: skip
 
     def watcher_saw(self, db: Session, w: Watcher, kind: str) -> None:
         body = {
@@ -239,7 +251,8 @@ class NotifyService:
         }.get(kind, "Something changed.")
         self.notify(
             db, w.user_id, "watcher", w.name, body, "/?panel=watchers",
-            channels=w.notify_channels, urgent=w.urgent and kind != "paused",
+            channels=w.notify_channels,
+            level="urgent" if w.urgent and kind != "paused" else "normal",
         )  # fmt: skip
 
     # -- email address --------------------------------------------------------------------
@@ -353,6 +366,8 @@ class NotifyService:
     @staticmethod
     def _words(s: NotifySettings, title: str, body: str) -> str:
         name = one_line(s.call_name or "", 40) or "there"
+        if not s.call_details:  # nothing private, even if voicemail answers
+            return f"Hello {name}. This is Vero. Something needs you. Open Vero when you can."
         return f"Hello {name}. This is Vero. {title}. {body} Open Vero when you can."
 
     # -- sending ----------------------------------------------------------------------------
@@ -394,7 +409,10 @@ class NotifyService:
         s = self.prefs(db, n.user_id)
         if not self.can_call(s) or not s.phone:
             raise NotifyError("Calls are off")
-        await self.caller.call(s.phone, self._words(s, n.title, n.body))
+        now = datetime.now(UTC)
+        s.last_call_at = now  # the half-hour gap counts from the try, even a failed one
+        sid = await self.caller.call(s.phone, self._words(s, n.title, n.body))
+        n.call_sid, n.call_status, n.call_at = sid or None, "placed", now
 
     def _calls_today(self, db: Session, user_id: str, now: datetime) -> int:
         recent = db.scalars(
@@ -447,6 +465,10 @@ class NotifyService:
                     if ch == "call" and self._calls_today(db, n.user_id, now) >= MAX_CALLS_PER_DAY:
                         done[ch] = f"skipped ({MAX_CALLS_PER_DAY} calls in a day)"
                         continue
+                    last = prefs.last_call_at
+                    if ch == "call" and last is not None and now - _aware(last) < CALL_GAP:
+                        done[ch] = "skipped (called less than 30 minutes ago)"
+                        continue
                     send = senders[ch]
                     try:
                         await send(db, n)
@@ -465,6 +487,123 @@ class NotifyService:
                 n.pending = left if n.attempts < MAX_ATTEMPTS else []
             db.commit()
         return sent
+
+    # -- escalation and missed calls --------------------------------------------------------
+    def escalate_once(self, now: datetime | None = None) -> int:
+        """Important alerts nobody has seen become calls; "call me again" ones ring again.
+        Returns how many calls were queued."""
+        now = now or datetime.now(UTC)
+        queued = 0
+        with self.db.session() as db:
+            due = db.scalars(
+                select(Notification).where(
+                    Notification.acked_at.is_(None),
+                    (Notification.escalate_at <= now) | (Notification.recall_at <= now),
+                )
+            ).all()
+            for n in due:
+                recall = n.recall_at is not None and _aware(n.recall_at) <= now
+                seen = n.read_at is not None and not recall
+                n.escalate_at = None
+                if recall:
+                    n.recall_at = None
+                if (
+                    seen
+                    or "call" in (n.pending or [])
+                    or not self.can_call(self.prefs(db, n.user_id))
+                ):
+                    continue
+                if n.call_sid is not None and not recall:
+                    continue
+                n.pending = [*(n.pending or []), "call"]
+                n.attempts = min(n.attempts, MAX_ATTEMPTS - 1)
+                n.call_sid = n.call_status = None
+                why = "calling again" if recall else "not seen in 10 minutes"
+                n.delivered = {**n.delivered, "call": why}
+                queued += 1
+            db.commit()
+        if queued:
+            self._wake.set()
+        return queued
+
+    async def check_calls_once(self, now: datetime | None = None) -> int:
+        """Reads back how placed calls ended (no webhook). A missed one (no answer, busy,
+        voicemail) is told on the usual channels and stays on the Today list. Returns how
+        many were missed."""
+        now = now or datetime.now(UTC)
+        missed = 0
+        with self.db.session() as db:
+            placed = db.scalars(
+                select(Notification).where(
+                    Notification.call_status == "placed",
+                    Notification.call_at <= now - timedelta(seconds=60),
+                    Notification.call_at > now - timedelta(days=1),
+                )
+            ).all()
+            for n in placed:
+                outcome = await self.caller.outcome(n.call_sid or "")
+                if outcome is None:
+                    if n.call_at is not None and now - _aware(n.call_at) > timedelta(minutes=15):
+                        n.call_status = "unknown"
+                    continue
+                n.call_status = outcome
+                if outcome == "missed":
+                    missed += 1
+                    self.notify(db, n.user_id, "missed_call", f"Missed call from Vero: {n.title}",
+                                n.body or "Open Vero to see it.", n.link)  # fmt: skip
+            db.commit()
+        return missed
+
+    def needs_you(self, db: Session, user_id: str) -> list[Notification]:
+        """Urgent and important alerts (and missed calls) not yet acknowledged."""
+        since = datetime.now(UTC) - timedelta(days=2)
+        return list(
+            db.scalars(
+                select(Notification)
+                .where(
+                    Notification.user_id == user_id,
+                    Notification.acked_at.is_(None),
+                    Notification.created_at > since,
+                    Notification.level.in_(("urgent", "important"))
+                    | (Notification.kind == "missed_call"),
+                )
+                .order_by(Notification.created_at.desc())
+                .limit(20)
+            )
+        )
+
+    def _mine(self, db: Session, user_id: str, nid: str) -> Notification:
+        n = db.get(Notification, nid)
+        if n is None or n.user_id != user_id:
+            raise NotifyError("Not found")
+        return n
+
+    def ack(self, db: Session, user_id: str, nid: str) -> None:
+        """ "Got it": no more calls about it, and it leaves the Today list."""
+        n = self._mine(db, user_id, nid)
+        n.acked_at = n.acked_at or datetime.now(UTC)
+        n.read_at = n.read_at or n.acked_at
+        n.escalate_at = n.recall_at = None
+        if "call" in (n.pending or []):
+            n.pending = [c for c in n.pending if c != "call"]
+            n.delivered = {**n.delivered, "call": "not needed (seen)"}
+        if n.kind == "missed_call":  # and the alerts Vero called about
+            for other in db.scalars(select(Notification).where(
+                Notification.user_id == user_id, Notification.acked_at.is_(None),
+                Notification.call_sid.is_not(None),
+                Notification.created_at <= n.created_at,
+            )):  # fmt: skip
+                other.acked_at = n.acked_at
+
+    def call_again(self, db: Session, user_id: str, nid: str) -> None:
+        """ "Call me again in 15 minutes", once per alert."""
+        n = self._mine(db, user_id, nid)
+        if not self.can_call(self.prefs(db, user_id)):
+            raise NotifyError("Calls are off")
+        if n.delivered.get("recall"):
+            raise NotifyError("Vero already called back about this once")
+        n.recall_at = datetime.now(UTC) + RECALL_AFTER
+        n.delivered = {**n.delivered, "recall": "asked"}
 
     def reminders_once(self, now: datetime | None = None) -> int:
         now = now or datetime.now(UTC)
@@ -504,7 +643,9 @@ class NotifyService:
         while True:
             try:
                 self.reminders_once()
+                self.escalate_once()
                 await self.dispatch_once()
+                await self.check_calls_once()
             except Exception:
                 log.exception("notification round failed")
             self._wake.clear()

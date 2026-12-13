@@ -962,8 +962,12 @@ export const researchApi = {
   status: () => request<ResearchStatus>("GET", "/api/research"),
 };
 
+export type VoiceWord = { id: string; heard: string; meant: string };
 export const voiceApi = {
   status: () => request<VoiceStatus>("GET", "/api/voice"),
+  words: () => request<VoiceWord[]>("GET", "/api/voice/words"),
+  addWord: (heard: string, meant: string) => request<VoiceWord>("POST", "/api/voice/words", { heard, meant }),
+  deleteWord: (id: string) => request<void>("DELETE", `/api/voice/words/${encodeURIComponent(id)}`),
   /** A WAV recording to text. partial: a live transcript of a recording still going on. */
   async transcribe(audio: Blob, opts: { conversationId?: string | null; partial?: boolean; signal?: AbortSignal } = {}) {
     const q = new URLSearchParams();
@@ -1022,6 +1026,20 @@ export type NotifySettings = {
   calls_enabled: boolean;
   call_at_night: boolean;
   call_name: string;
+  /** Say what it's about (off: only "something needs you"). */
+  call_details: boolean;
+};
+/** An urgent or important alert, or a missed call, not yet acknowledged. */
+export type NeedsYou = {
+  id: string;
+  kind: string;
+  level: "normal" | "important" | "urgent";
+  title: string;
+  body: string;
+  link: string;
+  created_at: string;
+  call: "placed" | "answered" | "missed" | "unknown" | null;
+  can_call_again: boolean;
 };
 
 export type UsageRow = { cost_usd: number; calls: number; input_tokens: number; output_tokens: number };
@@ -1095,7 +1113,10 @@ export const notifyApi = {
   settings: () => request<NotifySettings>("GET", "/api/notifications/settings"),
   save: (
     body: Partial<
-      Pick<NotifySettings, "channels" | "quiet_start" | "quiet_end" | "timezone" | "calls_enabled" | "call_at_night" | "call_name">
+      Pick<
+        NotifySettings,
+        "channels" | "quiet_start" | "quiet_end" | "timezone" | "calls_enabled" | "call_at_night" | "call_name" | "call_details"
+      >
     >,
   ) =>
     request<NotifySettings>("PUT", "/api/notifications/settings", body),
@@ -1109,6 +1130,9 @@ export const notifyApi = {
   verifyPhone: (code: string) => request<void>("POST", "/api/notifications/phone/verify", { code }),
   removePhone: () => request<void>("DELETE", "/api/notifications/phone"),
   testCall: () => request<void>("POST", "/api/notifications/phone/test"),
+  needs: () => request<NeedsYou[]>("GET", "/api/notifications/needs"),
+  ack: (id: string) => request<void>("POST", `/api/notifications/${encodeURIComponent(id)}/ack`),
+  callAgain: (id: string) => request<void>("POST", `/api/notifications/${encodeURIComponent(id)}/call-again`),
   test: () => request<void>("POST", "/api/notifications/test"),
   setChannels: (kind: "task" | "watcher", id: string, channels: NotifyChannel[] | null) =>
     request<void>("PUT", `/api/notifications/channels/${kind}/${encodeURIComponent(id)}`, { channels }),
