@@ -58,3 +58,14 @@ test("connections: every stored credential is listed in one place", async ({ pag
   // The e2e server holds no service credentials (nothing that would call out).
   await expect(list).toContainText("Nothing is connected.");
 });
+
+test("audit log: sign-ins and settings changes are recorded and filterable", async ({ page }) => {
+  await signIn(page, "owner");
+  const settings = await openSettings(page);
+  const log = settings.getByTestId("audit-log");
+  const entries = log.getByRole("list", { name: "Audit log" });
+  await expect(entries).toContainText("auth.login");
+  await log.getByLabel("Show").selectOption("signin");
+  await expect(entries.locator("li").first()).toContainText("auth.");
+  await expect(entries).not.toContainText("policy.changed");
+});

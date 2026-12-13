@@ -114,6 +114,8 @@ class Meter:
         self.settings = settings
         # Set by the app: tells the owner and admins when the budget line is crossed.
         self.on_threshold: Callable[[Session, str, Budget], None] | None = None
+        # Called after each record with a positive cost (unusual-spend alerts).
+        self.on_recorded: Callable[[Session], None] | None = None
 
     # -- budget ----------------------------------------------------------------------
     def spent(self, db: Session, since: datetime | None = None) -> float:
@@ -183,6 +185,13 @@ class Meter:
                     except Exception:
                         db.rollback()  # the record above is kept
                         log.exception("could not send the budget alert")
+                if cost and cost > 0 and self.on_recorded is not None:
+                    try:
+                        self.on_recorded(db)
+                        db.commit()
+                    except Exception:
+                        db.rollback()
+                        log.exception("could not check for unusual spend")
         except Exception:
             # Counting must never break a reply; the failure is logged (no content in it).
             log.exception("could not record usage for %s", model)

@@ -13,9 +13,9 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from vero.agent import policy
@@ -36,6 +36,7 @@ from vero.api.schemas import In
 from vero.integrations import google
 from vero.mcp import oauth
 from vero.models import (
+    AuditLog,
     ConnectedAccount,
     McpCredential,
     SyncSource,
@@ -218,3 +219,64 @@ async def revoke_connection(
             await asyncio.to_thread(oauth.forget, request.app.state.db, cid)
     audit(db, user.id, "connector.revoked", **detail)
     db.commit()
+
+
+# -- audit log ---------------------------------------------------------------------------
+AUDIT_GROUPS: dict[str, tuple[str, ...]] = {
+    "signin": ("auth.",),
+    "approvals": ("tool.approved", "tool.rejected", "action.", "tool.denied"),
+    "connections": (
+        "connector.",
+        "integration.",
+        "sync.",
+        "telegram.",
+        "mcp.",
+    ),
+    "settings": ("settings.", "policy.", "admin.", "chat.trust_code"),
+    "alerts": ("alert.", "budget.", "injection."),
+}
+
+
+class AuditOut(BaseModel):
+    id: int
+    at: datetime
+    action: str
+    user: str | None
+    detail: dict[str, object]
+
+
+@router.get("/audit", response_model=list[AuditOut])
+def audit_log(
+    request: Request,
+    group: Literal["all", "signin", "approvals", "connections", "settings", "alerts"] = "all",
+    before: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> list[AuditOut]:
+    """Newest first. The owner and admins see everyone's events; others only their own."""
+    q = select(AuditLog, User.username).outerjoin(User, User.id == AuditLog.user_id)
+    if user.role not in ("owner", "admin"):
+        q = q.where(AuditLog.user_id == user.id)
+    if group != "all":
+        q = q.where(
+            or_(
+                *(
+                    AuditLog.action.startswith(p) if p.endswith(".") else AuditLog.action == p
+                    for p in AUDIT_GROUPS[group]
+                )
+            )
+        )
+    if before is not None:
+        q = q.where(AuditLog.id < before)
+    rows = db.execute(q.order_by(AuditLog.id.desc()).limit(limit)).all()
+    return [
+        AuditOut(
+            id=a.id,
+            at=a.created_at,
+            action=a.action,
+            user=name,
+            detail=dict(a.detail or {}),
+        )
+        for a, name in rows
+    ]

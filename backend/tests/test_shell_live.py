@@ -8,6 +8,7 @@ the container could see and do.
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import subprocess
 import time
@@ -91,23 +92,100 @@ async def test_limits_apply(ctx: ToolContext) -> None:
     assert pids == "128" and int(memory) == 512 * 1024 * 1024
 
 
+async def still_running(marker: str, wait: bool = True) -> bool:
+    """Whether a container whose command contains marker is running (waiting up to 10 s
+    for it to go away, unless wait is False)."""
+    assert DOCKER
+    for _ in range(20 if wait else 1):
+        ps = await asyncio.create_subprocess_exec(
+            DOCKER, "ps", "--no-trunc", "--format", "{{.Command}}",
+            stdout=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+        if marker not in (await ps.communicate())[0].decode():
+            return False
+        if wait:
+            await asyncio.sleep(0.5)
+    return True
+
+
 async def test_timeout_stops_the_container(ctx: ToolContext) -> None:
     ctx.settings = ctx.settings.model_copy(update={"shell_timeout_seconds": 3})
     marker = f"vero-timeout-{time.monotonic_ns()}"
     with pytest.raises(ToolError, match="Timed out"):
         await run(ctx, f"echo {marker} >/dev/null; sleep 120")
-    assert DOCKER
-    running = ""
-    for _ in range(20):
-        ps = await asyncio.create_subprocess_exec(
-            DOCKER, "ps", "--no-trunc", "--format", "{{.Command}}",
-            stdout=asyncio.subprocess.PIPE,
-        )  # fmt: skip
-        running = (await ps.communicate())[0].decode()
-        if marker not in running:
+    assert not await still_running(marker), "the container kept running after the time limit"
+
+
+async def test_stop_ends_the_command(ctx: ToolContext) -> None:
+    # Pressing Stop cancels the tool call; the command in the container must end too.
+    marker = f"vero-cancel-{time.monotonic_ns()}"
+    task = asyncio.create_task(run(ctx, f"echo {marker} >/dev/null; sleep 120"))
+    for _ in range(40):
+        if await still_running(marker, wait=False):
             break
-        await asyncio.sleep(0.5)
-    assert marker not in running, "the container kept running after the time limit"
+        await asyncio.sleep(0.25)
+    else:
+        pytest.fail("the command never started")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not await still_running(marker), "the container kept running after Stop"
+
+
+def test_stop_button_ends_the_command(settings: Settings) -> None:
+    # The real path: a chat reply runs in the background (services/replies.py), and
+    # POST /api/chats/{id}/stop cancels that task. The cancel must reach shell_run as
+    # CancelledError, so the container is removed, not only the reply.
+    from fastapi.testclient import TestClient
+
+    from tests.conftest import BASE, OWNER, SETUP_TOKEN, with_csrf
+    from vero.main import create_app
+
+    app = create_app(
+        settings.model_copy(
+            update={"enable_shell_tool": True, "shell_image": IMAGE, "shell_timeout_seconds": 60}
+        )
+    )
+    marker = f"vero-stop-{time.monotonic_ns()}"
+    command = json.dumps({"command": f"echo {marker} >/dev/null; sleep 120"})
+    with TestClient(app, base_url=BASE) as c:
+        with_csrf(c)
+        r = c.post("/api/auth/setup", json={**OWNER, "setup_token": SETUP_TOKEN})
+        assert r.status_code == 201, r.text
+        with_csrf(c)
+        cid = c.post("/api/chats", json={"model": "fake:tools"}).json()["id"]
+
+        approval = None
+        with c.stream(
+            "POST", f"/api/chats/{cid}/messages", json={"content": f"tool: shell_run {command}"}
+        ) as resp:
+            assert resp.status_code == 200
+            event = ""
+            for line in resp.iter_lines():
+                if line.startswith("event: "):
+                    event = line[7:]
+                elif line.startswith("data: ") and event == "approval":
+                    approval = json.loads(line[6:])["approval_id"]
+                    break  # leaving doesn't stop the reply; only Stop does
+        assert approval, "the shell command never asked for approval"
+        r = c.post(f"/api/chats/{cid}/approvals/{approval}", json={"decision": "allow"})
+        assert r.status_code == 204, r.text
+
+        for _ in range(80):
+            if asyncio.run(still_running(marker, wait=False)):
+                break
+            time.sleep(0.25)
+        else:
+            pytest.fail("the command never started")
+
+        assert c.post(f"/api/chats/{cid}/stop").status_code == 204
+        assert not asyncio.run(still_running(marker)), "the container kept running after Stop"
+        for _ in range(100):
+            chat = c.get(f"/api/chats/{cid}").json()
+            if not chat["streaming"]:
+                break
+            time.sleep(0.05)
+        assert chat["messages"][-1]["status"] == "stopped"
 
 
 def test_docker_is_on_path() -> None:

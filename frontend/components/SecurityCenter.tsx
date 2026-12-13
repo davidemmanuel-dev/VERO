@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, securityApi, type ConnectionRow, type ToolPolicyRow } from "@/lib/api";
+import {
+  ApiError,
+  securityApi,
+  type AuditGroup,
+  type AuditRow,
+  type ConnectionRow,
+  type ToolPolicyRow,
+} from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
 
 const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
@@ -199,6 +206,105 @@ export function ConnectionsList() {
             );
           })}
         </ul>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-red-400">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const GROUPS: { id: AuditGroup; label: string }[] = [
+  { id: "all", label: "Everything" },
+  { id: "signin", label: "Sign-ins" },
+  { id: "approvals", label: "Approvals" },
+  { id: "connections", label: "Connections" },
+  { id: "settings", label: "Settings" },
+  { id: "alerts", label: "Alerts" },
+];
+
+function detailText(d: Record<string, unknown>): string {
+  return Object.entries(d)
+    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
+    .join(" · ");
+}
+
+/** The audit log: sign-ins, approvals, connector changes, settings and alerts, newest first. */
+export function AuditLogView() {
+  const [group, setGroup] = useState<AuditGroup>("all");
+  const [rows, setRows] = useState<AuditRow[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    securityApi
+      .audit(group)
+      .then((r) => {
+        if (!live) return;
+        setRows(r);
+        setMore(r.length === 50);
+        setError(null);
+      })
+      .catch((e) => live && setError(errText(e)));
+    return () => {
+      live = false;
+    };
+  }, [group]);
+
+  async function loadMore() {
+    if (!rows?.length) return;
+    try {
+      const next = await securityApi.audit(group, rows[rows.length - 1].id);
+      setRows([...rows, ...next]);
+      setMore(next.length === 50);
+    } catch (e) {
+      setError(errText(e));
+    }
+  }
+
+  return (
+    <div className="space-y-2" data-testid="audit-log">
+      <label className="flex items-center gap-2 text-xs text-zinc-400">
+        Show
+        <select className={selectCls} value={group} onChange={(e) => setGroup(e.target.value as AuditGroup)}>
+          {GROUPS.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {rows && rows.length === 0 && <p className="text-sm text-zinc-500">Nothing recorded yet.</p>}
+      {rows && rows.length > 0 && (
+        <ul aria-label="Audit log" className="max-h-80 space-y-1 overflow-y-auto pr-1">
+          {rows.map((r) => (
+            <li key={r.id} className="rounded-lg border border-white/5 bg-white/[0.02] px-2.5 py-1.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`font-mono ${r.action.startsWith("alert.") || r.action.startsWith("injection.") ? "text-amber-300" : "text-zinc-200"}`}
+                >
+                  {r.action}
+                </span>
+                <span className="ml-auto shrink-0 text-zinc-500">
+                  {new Date(r.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                </span>
+              </div>
+              <p className="truncate text-zinc-500" title={detailText(r.detail)}>
+                {r.user ?? "unknown user"}
+                {Object.keys(r.detail).length > 0 ? ` · ${detailText(r.detail)}` : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {more && (
+        <button className="vero-chip" onClick={() => void loadMore()}>
+          Load more
+        </button>
       )}
       {error && (
         <p role="alert" className="text-sm text-red-400">

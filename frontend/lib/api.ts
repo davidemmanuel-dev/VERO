@@ -977,7 +977,14 @@ export type ConnectionRow = {
   status: "active" | "expired" | "revoked";
   owner_only: boolean;
 };
+export type AuditGroup = "all" | "signin" | "approvals" | "connections" | "settings" | "alerts";
+export type AuditRow = { id: number; at: string; action: string; user: string | null; detail: Record<string, unknown> };
 export const securityApi = {
+  audit: (group: AuditGroup, before?: number) =>
+    request<AuditRow[]>(
+      "GET",
+      `/api/security/audit?group=${group}&limit=50${before !== undefined ? `&before=${before}` : ""}`,
+    ),
   connections: () => request<ConnectionRow[]>("GET", "/api/security/connections"),
   revoke: (kind: string, id: string) =>
     request<void>("DELETE", `/api/security/connections/${kind}/${encodeURIComponent(id)}`),

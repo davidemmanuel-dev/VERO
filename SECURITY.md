@@ -13,6 +13,8 @@ Report vulnerabilities privately to the repository owner; do not open public iss
 2. Provider credentials (`ANTHROPIC_API_KEY`, OpenAI-compatible keys).
 3. The owner account and active sessions.
 4. The host: the agent must never gain code execution or network reach beyond what is granted.
+5. Backups: a full copy of 1–3 (database, uploads and, when it lives there, `secret.key`),
+   protected by `VERO_BACKUP_KEY`.
 
 ## Trust boundaries
 
@@ -890,6 +892,58 @@ shell tools. Vero disables all of that explicitly:
   older task and Gmail tests now expect the stricter result (blocked, not queued). E2E
   (`e2e/security.spec.ts`).
 
+- ✅ (Ops 5) **Audit log viewer and security alerts** (`services/alerts.py`, Settings →
+  Audit log, `GET /api/security/audit?group=`). The viewer groups entries into sign-ins,
+  approvals, connections, settings and alerts; the owner and admins see every entry, others
+  only their own. Alerts go to the security notification (in the app, plus the person's
+  chosen push, email or Telegram channels) and are written to the audit log:
+  - **New device** (`alert.new_device`): a successful sign-in from a browser and system not
+    seen before for that account. The device is a label from a fixed list ("Firefox on
+    Linux"), never the raw User-Agent, so the header can't inject text into the alert. The
+    first device of an account is recorded silently.
+  - **Repeated failed sign-ins** (`alert.failed_logins`): wrong passwords or 2FA codes
+    reaching `VERO_ALERT_FAILED_LOGINS` (default 5, never above the rate-limit) in 15
+    minutes, once per burst; for an existing account the person and the owner/admins are
+    told, for names that don't exist (counted by IP) the owner/admins.
+  - **Unusual spend** (`alert.unusual_spend`): today's model spend above
+    `VERO_ALERT_SPEND_FACTOR` (3×) the 14-day daily average and at least
+    `VERO_ALERT_SPEND_MIN_USD` ($1); once a day, to the owner and admins. Checked after
+    every paid model call. A failing alert never breaks a sign-in or a reply.
+  *Tests (`tests/test_alerts.py`, 7):* device labels from the fixed list, first device
+  silent then a new one alerts (label stored, not the header), five failures alert once,
+  unknown names alert the owner, spend under the floor silent then over it alerts once a
+  day, normal spend silent, the audit view (newest first, paging, groups, members see only
+  their own). E2E (`e2e/security.spec.ts`).
+
+- ✅ (Ops 5) **Encrypted backups and a checked restore** (`services/backup.py`,
+  `vero backup | verify | restore`). A backup holds a consistent copy of the SQLite database
+  (SQLite's online backup, so a running server is fine) and every file in the data folder
+  except earlier backups. Threats and controls:
+  - *A stolen backup:* the archive is AES-256-GCM in 1 MiB chunks under a key derived with
+    scrypt (n=2¹⁵) from `VERO_BACKUP_KEY` and a per-archive salt; nothing is ever written
+    unencrypted (no key: backups are off, and the setting refuses passphrases under 16
+    characters). Archives are created `0600` and written as `.partial` until complete.
+  - *A changed, reordered, swapped or cut-short archive:* each chunk's nonce is its number,
+    and the header and an end-of-archive flag are authenticated with it, so any edit,
+    truncation or appended data fails with an error before anything is used.
+  - *A crafted archive writing outside the target (path traversal, links):* restore accepts
+    only `manifest.json`, `db/vero.db` and plain files under `files/`; absolute, `..`,
+    drive-letter, backslash and NUL paths, links, devices and a second database are
+    refused, and every destination is checked to resolve inside the target.
+  - *Restoring over live data:* restore writes only into a new or empty folder, runs
+    `PRAGMA integrity_check`, and removes what it wrote if anything fails.
+  - *The passphrase leaking:* read from the environment only, never an argument (process
+    list, shell history), and never logged; failures are reported without it. Scheduled
+    backups are audited (`backup.created`, `backup.failed`) and a failure alerts the owner
+    and admins.
+  *Tests (`tests/test_backup.py`):* backup → restore round-trip (database and files equal,
+  no plaintext in the archive, earlier backups left out), a restored folder runs Vero and
+  the owner can sign in, wrong key, edited header/middle/end, cut-short, extended and junk
+  archives refused, crafted archives (traversal, absolute, drive letter, backslash, links,
+  a second database, no manifest, no database) refused with nothing written outside,
+  non-empty target refused and a failed restore leaves it empty, off without a key and
+  short keys rejected, PostgreSQL refused, schedule/prune/failure report, and the CLI.
+
 - ✅ (Ops 4) **Private chats.** A per-chat switch, chosen when the chat starts and fixed
   after. A private chat is answered only by a model on an endpoint the operator marked
   `local: true`; the config refuses that flag unless the address is loopback, private or
@@ -1046,6 +1100,16 @@ shell tools. Vero disables all of that explicitly:
   before revocation would still work at the service until it expires there (Google's is
   revoked at Google; Notion integration tokens can only be revoked in Notion's settings).
   Expiry warnings are not sent yet: the list shows the date.
+- Alerts: a new device is judged by browser and system only, so a second laptop with the
+  same browser and system is not "new", and a spoofed User-Agent can look familiar. Alerts
+  can't be tuned per person, and the spend alert compares with the server's own history,
+  so the first two weeks have a thin baseline.
+- Backups: the default folder is inside the data folder, so it fails with the same disk;
+  set `VERO_BACKUP_DIR` to another disk or a synced folder (copying off-site is up to the
+  operator). Anyone with the passphrase and an archive can read everything in it, including
+  `secret.key` when it lives in the data folder. The passphrase can't be changed for old
+  archives, and there is no key rotation. PostgreSQL databases need `pg_dump`. A restore
+  is tested by `vero verify`, but not automatically after each scheduled backup.
 - Injection detector: pattern-based, so a determined attacker can phrase around it (it is a
   tripwire on top of the other layers, which still apply when it misses: untrusted-content
   wrapping, approval of every protected action, queueing when nobody watches). It can also

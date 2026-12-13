@@ -737,6 +737,22 @@ class McpCredential(Base):
     )
 
 
+class KnownDevice(Base):
+    """A browser and system a person has signed in from (for new-device alerts). Only a
+    label from a fixed list and the last IP are kept, never the raw user agent."""
+
+    __tablename__ = "known_devices"
+    __table_args__ = (UniqueConstraint("user_id", "fingerprint", name="uq_devices_user_fp"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(80))
+    last_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ToolPolicy(Base):
     """The owner's choice for one tool, for everyone on the server: ask, deny or allow
     (agent/policy.py). Sending, deleting, paying and booking can never be set to allow."""
