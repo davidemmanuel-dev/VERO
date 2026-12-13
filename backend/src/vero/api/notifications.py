@@ -61,6 +61,7 @@ class SettingsOut(BaseModel):
     call_at_night: bool = False
     call_name: str = ""
     call_details: bool = True
+    previews: bool = True
 
 
 class NeedsOut(BaseModel):
@@ -84,6 +85,7 @@ class SettingsIn(In):
     call_at_night: bool | None = None
     call_name: str | None = Field(default=None, max_length=40)
     call_details: bool | None = None
+    previews: bool | None = None
 
 
 class PhoneIn(In):
@@ -183,6 +185,7 @@ def _settings_out(request: Request, db: Session, user: User) -> SettingsOut:
         call_at_night=s.call_at_night,
         call_name=s.call_name or "",
         call_details=s.call_details,
+        previews=s.previews,
     )
 
 
@@ -229,6 +232,8 @@ def put_settings(
             s.call_at_night = body.call_at_night
         if body.call_details is not None:
             s.call_details = body.call_details
+        if body.previews is not None:
+            s.previews = body.previews
         if body.call_name is not None:
             s.call_name = one_line(body.call_name, 40)
         if {"calls_enabled", "call_at_night"} & fields:

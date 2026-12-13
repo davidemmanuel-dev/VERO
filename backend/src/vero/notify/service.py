@@ -78,6 +78,33 @@ def one_line(text: str, limit: int) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
+PREVIEW_CHARS = 140
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")  # [text](url) -> text
+_URL = re.compile(
+    r"(?:https?://|www\.)\S+|\b[\w.-]+\.(?:com|net|org|io|ng|co|app|dev|xyz)\b\S*", re.I
+)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"\+?\d[\d\s().-]{6,}\d")
+
+
+def preview(text: str, limit: int = PREVIEW_CHARS) -> str:
+    """The first words of a check-in for a notification: markdown, links, web and email
+    addresses and phone numbers removed (text that came from a web page or an email can't
+    become something to tap or call), headings skipped, one line, cut on a word."""
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    s = " ".join(lines) or text
+    s = _LINK.sub(r"\1", s)
+    s = _URL.sub("", _EMAIL.sub("", s))
+    s = _PHONE.sub("", s)
+    s = re.sub(r"[*_`>|~]+", "", s)
+    s = re.sub(r"(^|\s)[-+]\s+", r"\1", s)  # list bullets
+    s = one_line(s, 10_000).strip(" ,;:-")
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return cut + "…"
+
+
 def in_quiet_hours(s: NotifySettings, now: datetime) -> bool:
     if not s.quiet_start or not s.quiet_end or s.quiet_start == s.quiet_end:
         return False
@@ -221,13 +248,21 @@ class NotifyService:
         self._wake.set()
         return n
 
-    def task_ran(self, db: Session, task: ScheduledTask, ok: bool, actions: int) -> None:
+    def task_ran(
+        self, db: Session, task: ScheduledTask, ok: bool, actions: int, output: str = ""
+    ) -> None:
+        """`output`: the run's text. Only a check-in or review shows its first words, only if
+        the user keeps previews on, and never a private task's (local-only content)."""
         if ok and actions:
             body = f"{actions} action{'s' if actions != 1 else ''} wait for your approval."
         elif ok:
             body = "The result is ready in Vero."
         else:
             body = "The run failed. Open Vero to see why."
+        if ok and task.review and not task.private and self.prefs(db, task.user_id).previews:
+            first = preview(output)
+            if first:
+                body = first if not actions else f"{first} · {body}"
         link = f"/?chat={task.conversation_id}" if task.conversation_id else "/?panel=tasks"
         self.notify(
             db, task.user_id, "task", f"{task.name}", body, link, channels=task.notify_channels

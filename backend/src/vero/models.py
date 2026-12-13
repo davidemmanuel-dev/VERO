@@ -1029,6 +1029,8 @@ class NotifySettings(Base):
     call_name: Mapped[str] = mapped_column(String(40), default="")
     # Say what it's about (off: only "something needs you", e.g. for voicemail).
     call_details: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Check-in and review notifications start with their first words (never a private task's).
+    previews: Mapped[bool] = mapped_column(Boolean, default=True)
     last_call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

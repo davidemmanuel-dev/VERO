@@ -603,7 +603,7 @@ class TaskRunner:
                 run.message_id = message_id
                 run.finished_at = now
             if t is not None and self.notifier is not None and trigger != "manual":
-                self.notifier.task_ran(db, t, ok, len(unattended.queued))
+                self.notifier.task_ran(db, t, ok, len(unattended.queued), "".join(parts))
             if t is not None:
                 t.last_run_at = now
                 if trigger != "manual" or not ok:

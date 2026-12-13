@@ -23,9 +23,9 @@ from sqlalchemy import select
 from tests.conftest import login, make_user
 from tests.test_tasks import _drain, _due, _task
 from tests.test_watchers import FakeWeb, _make, _tick
-from vero.models import Notification, PushSubscription, TelegramLink, Todo, User
+from vero.models import Notification, PushSubscription, ScheduledTask, TelegramLink, Todo, User
 from vero.notify import webpush
-from vero.notify.service import NotifyService, in_quiet_hours, one_line
+from vero.notify.service import NotifyService, in_quiet_hours, one_line, preview
 
 ENDPOINT = "https://fcm.googleapis.com/fcm/send/abc123"
 
@@ -449,3 +449,57 @@ async def test_the_loop_wakes_on_a_new_notification(app: FastAPI, owner: TestCli
             assert db.scalars(select(Notification)).one().attempts >= 1
     finally:
         task.cancel()
+
+
+def test_a_preview_is_first_words_without_links_or_numbers() -> None:
+    text = (
+        "## Today\n\n- **Pay the electricity bill** before noon\n"
+        "- Reply to [Adaeze](https://mail.example/x) at ada@example.com or +234 803 123 4567\n"
+        "Visit www.phish.example now or bank.com/login\n## Goals\n" + "word " * 80
+    )
+    p = preview(text)
+    assert p.startswith("Pay the electricity bill before noon Reply to Adaeze at")
+    for bad in ("http", "@", "803", "www", "phish", "bank.com", "#", "*", "Today"):
+        assert bad not in p, bad
+    assert len(p) <= 141 and p.endswith("…")
+    assert preview("") == "" and preview("Short and sweet.") == "Short and sweet."
+
+
+def test_check_in_notifications_start_with_their_first_words(
+    app: FastAPI, owner: TestClient
+) -> None:
+    svc: NotifyService = app.state.notify
+    owner.put("/api/reviews/morning", json={"enabled": True, "time": "07:00"})
+    tid = next(t["id"] for t in owner.get("/api/tasks").json() if t["review"] == "morning")
+    out = "## Today\nStandup at 10, then the Lagos trip budget."
+    with app.state.db.session() as db:
+        t = db.get(ScheduledTask, tid)
+        assert t is not None
+        svc.task_ran(db, t, True, 0, out)
+        svc.task_ran(db, t, True, 2, out)
+        svc.task_ran(db, t, False, 0, out)  # a failed run says so, nothing more
+        t.private = True  # local-only content never goes to push, email or Telegram
+        svc.task_ran(db, t, True, 0, out)
+        t.private, t.review = False, None  # an ordinary task: its output may come from the web
+        svc.task_ran(db, t, True, 0, out)
+        db.commit()
+    assert owner.get("/api/notifications/settings").json()["previews"] is True
+    assert owner.put("/api/notifications/settings", json={"previews": False}).status_code == 200
+    assert owner.get("/api/notifications/settings").json()["previews"] is False
+    with app.state.db.session() as db:
+        t = db.get(ScheduledTask, tid)
+        assert t is not None
+        t.review = "morning"
+        svc.task_ran(db, t, True, 0, out)  # previews off
+        db.commit()
+        bodies = sorted(n.body for n in db.scalars(select(Notification)))
+    assert bodies == sorted(
+        [
+            "Standup at 10, then the Lagos trip budget.",
+            "Standup at 10, then the Lagos trip budget. · 2 actions wait for your approval.",
+            "The run failed. Open Vero to see why.",
+            "The result is ready in Vero.",
+            "The result is ready in Vero.",
+            "The result is ready in Vero.",
+        ]
+    )

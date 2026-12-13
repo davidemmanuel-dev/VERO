@@ -32,6 +32,13 @@ test("notifications: service worker and CSP, test notification in the bell, quie
   await expect(section.getByRole("status")).toHaveText("Quiet hours saved.");
   await section.getByRole("button", { name: "Turn off" }).click();
   await expect(section.getByRole("status")).toHaveText("Quiet hours are off.");
+  // Check-in previews: on by default, and the switch sticks.
+  const previews = section.getByRole("checkbox", { name: /first words of check-ins/ });
+  await expect(previews).toBeChecked();
+  await previews.click();
+  await expect(previews).not.toBeChecked();
+  await previews.click();
+  await expect(previews).toBeChecked();
   await settings.getByRole("button", { name: "Close settings" }).click();
 
   // The bell shows it; opening the list marks everything read.
