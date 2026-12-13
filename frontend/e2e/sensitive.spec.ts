@@ -22,6 +22,8 @@ test("sensitive: a memory and a knowledge base marked local-only", async ({ page
 
   // 2) It is kept after a reload.
   await page.reload();
+  // Wait for the app, or the mobile sidebar toggle isn't there yet to open.
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   await openSidebarIfMobile(page);
   await page.getByRole("button", { name: /^Memory/ }).click();
   panel = page.getByRole("dialog", { name: "Memory" });
