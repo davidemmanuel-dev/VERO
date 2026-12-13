@@ -247,6 +247,12 @@ export class Speaker {
   private ctrl = new AbortController();
   private playing = false;
   private generation = 0;
+  // Loudness of what is playing, for the orb: server audio goes through an analyser;
+  // speechSynthesis gives no audio, only word boundaries, so each word is a short swell.
+  private analyser: AnalyserNode | null = null;
+  private samples: Float32Array<ArrayBuffer> | null = null;
+  private wordAt = 0;
+  private wordSize = 0;
 
   constructor(
     private readonly mode: SpeakerMode,
@@ -266,6 +272,21 @@ export class Speaker {
     this.queue.push(...sentences);
     if (this.mode === "server") this.prefetch();
     if (!this.playing) void this.next();
+  }
+
+  /** How loud Vero is right now, about 0 to 0.3 (0 when silent). Cheap: call it per frame. */
+  level(): number {
+    if (!this.playing) return 0;
+    if (this.mode === "server") {
+      if (!this.analyser || !this.samples) return 0;
+      this.analyser.getFloatTimeDomainData(this.samples);
+      return rms(this.samples);
+    }
+    const now = performance.now();
+    const since = now - this.wordAt;
+    // Voices that report no word boundaries still get a speech-like flutter.
+    if (since > 700) return 0.07 + 0.06 * Math.abs(Math.sin(now / 95) * Math.sin(now / 230));
+    return this.wordSize * Math.exp(-since / 170) + 0.04;
   }
 
   get active(): boolean {
@@ -337,7 +358,13 @@ export class Speaker {
       const ctx = this.ctx!;
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      src.connect(ctx.destination);
+      if (!this.analyser) {
+        this.analyser = ctx.createAnalyser();
+        this.analyser.fftSize = 1024;
+        this.analyser.connect(ctx.destination);
+        this.samples = new Float32Array(this.analyser.fftSize);
+      }
+      src.connect(this.analyser);
       src.onended = () => resolve();
       this.source = src;
       src.start();
@@ -351,6 +378,11 @@ export class Speaker {
       if (!voice) return resolve();
       const u = new SpeechSynthesisUtterance(text);
       u.voice = voice;
+      u.onboundary = (e) => {
+        if (e.name && e.name !== "word") return;
+        this.wordAt = performance.now();
+        this.wordSize = 0.12 + Math.random() * 0.1;
+      };
       u.onend = () => resolve();
       u.onerror = () => resolve();
       speechSynthesis.speak(u);
