@@ -721,6 +721,14 @@ shell tools. Vero disables all of that explicitly:
     WAV at most `VERO_VOICE_MAX_SECONDS`), sent to the operator's speech service, and dropped.
     They are kept (in the database, deleted with the chat or account) only if the user turns
     on "Keep voice recordings"; live (partial) transcripts are never kept.
+  - **ElevenLabs** (`VERO_VOICE_STT/TTS=elevenlabs`) is a cloud service, like OpenAI: the
+    recordings (and Hey Vero's 2-second confirmation clip) and the reply text go to it. The
+    key is sent only in the `xi-api-key` header to the configured host, never to the
+    browser, and `sk_…` keys are redacted from logs. The voice ID is URL-encoded, so it
+    can't change the request path. Errors show only the status code. A missing key or voice
+    ID doesn't stop Vero from starting: voice input turns off, and replies use on-device
+    voices. *Tests:* `test_elevenlabs_requests_and_no_key_in_errors`,
+    `test_elevenlabs_settings`.
   - Speech to text never uses the browser's built-in recognition (in Chrome that sends audio
     to Google); only the server's configured service. Reading aloud in the browser uses only
     on-device voices (`localService`), so reply text doesn't go to a browser vendor.
