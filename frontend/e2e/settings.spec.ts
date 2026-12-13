@@ -147,3 +147,16 @@ test("share links: off until the owner allows them; a read-only copy anyone with
     .selectOption("");
   await expect(settings.getByRole("list", { name: "Your share links" })).toHaveCount(0);
 });
+
+test("settings: words Vero mishears are kept and removed", async ({ page }) => {
+  await signIn(page, "owner");
+  const settings = await openSettings(page);
+  const words = settings.getByRole("group", { name: "Words Vero mishears" });
+  const stamp = Date.now().toString(36);
+  await words.getByLabel("Vero wrote").fill(`a daisy ${stamp}`);
+  await words.getByLabel("You said").fill("Adaeze");
+  await words.getByRole("button", { name: "Add" }).click();
+  await expect(words.getByRole("listitem").filter({ hasText: `a daisy ${stamp}` })).toContainText("Adaeze");
+  await words.getByRole("button", { name: `Remove a daisy ${stamp}` }).click();
+  await expect(words.getByRole("listitem").filter({ hasText: `a daisy ${stamp}` })).toHaveCount(0);
+});

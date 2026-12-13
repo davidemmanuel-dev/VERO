@@ -87,7 +87,9 @@ def speakable(text: str) -> str:
 
 
 class SpeechToText(Protocol):
-    async def transcribe(self, audio: bytes, kind: str, language: str | None) -> str: ...
+    async def transcribe(
+        self, audio: bytes, kind: str, language: str | None, prompt: str | None = None
+    ) -> str: ...
 
 
 class TextToSpeech(Protocol):
@@ -104,11 +106,15 @@ class OpenAISTT:
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = 60.0
 
-    async def transcribe(self, audio: bytes, kind: str, language: str | None) -> str:
+    async def transcribe(
+        self, audio: bytes, kind: str, language: str | None, prompt: str | None = None
+    ) -> str:
         headers = {"authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         data = {"model": self.model, "response_format": "json"}
         if language:
             data["language"] = language
+        if prompt:  # names to listen for (services/voice_words.py)
+            data["prompt"] = prompt
         files = {"file": (f"speech.{kind}", audio, f"audio/{kind}")}
         try:
             async with httpx.AsyncClient(
@@ -170,9 +176,13 @@ class FakeSTT:
 
     def __init__(self) -> None:
         self.calls: list[tuple[int, str]] = []
+        self.prompts: list[str | None] = []
 
-    async def transcribe(self, audio: bytes, kind: str, language: str | None) -> str:
+    async def transcribe(
+        self, audio: bytes, kind: str, language: str | None, prompt: str | None = None
+    ) -> str:
         self.calls.append((len(audio), kind))
+        self.prompts.append(prompt)
         return self.TEXT
 
 

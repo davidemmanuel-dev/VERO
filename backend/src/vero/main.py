@@ -133,7 +133,8 @@ def _budget_alert(notify: NotifyService) -> Callable[[Session, str, Budget], Non
             title = f"Model spend at {b.percent:.0f}% of this month's budget"
             body = f"${b.spent:.2f} of ${b.cap:.2f} spent."
         for uid in list(db.scalars(select(User.id).where(User.role.in_(("owner", "admin"))))):
-            notify.notify(db, uid, "budget", title, body, link="/?panel=usage")
+            level = "important" if state == "over" else "normal"
+            notify.notify(db, uid, "budget", title, body, link="/?panel=usage", level=level)
         audit(db, None, f"budget.{state}", spent_usd=round(b.spent, 2), cap_usd=b.cap)
 
     return alert
@@ -146,7 +147,7 @@ def _spend_alert(notify: NotifyService, settings: Settings) -> Callable[[Session
         alerts.check_spend(
             db,
             lambda d, uid, title, body, link: notify.notify(
-                d, uid, "security", title, body, link=link
+                d, uid, "security", title, body, link=link, level="important"
             ),
             settings,
         )
@@ -170,6 +171,7 @@ def _backup_report(db: Database, notify: NotifyService) -> Callable[[str, dict[s
                         "Vero couldn't write tonight's encrypted backup. The server log has the "
                         "details; run `vero backup` to try again.",
                         link="/?panel=settings",
+                        level="important",
                     )
             s.commit()
 

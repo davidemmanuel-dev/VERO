@@ -343,8 +343,9 @@ export function NotificationSettingsForm() {
         <div className="space-y-2" aria-label="Urgent calls">
           <p className="font-medium">Urgent calls</p>
           <p className="text-xs text-zinc-500">
-            Vero phones you only for things you mark <strong>Urgent: call me</strong> (a watcher, or someone you&apos;re
-            waiting on), at most 3 times a day. It says only a short line of its own (&quot;Ada replied, about the
+            Vero phones you for things you mark <strong>Urgent: call me</strong> (a watcher, or someone you&apos;re
+            waiting on) and for failed sign-ins on your account. Security, backup and budget alerts you haven&apos;t seen
+            within 10 minutes also become a call. At most one call per half hour and 3 a day; a missed call shows in Today. It says only a short line of its own (&quot;Ada replied, about the
             contract&quot;), never text from an email or a page. The call goes through the call provider this server uses.
           </p>
           {s.phone && s.phone_verified ? (
@@ -369,6 +370,15 @@ export function NotificationSettingsForm() {
                   onChange={(e) => void run(async () => void (await notifyApi.save({ call_at_night: e.target.checked })))}
                 />
                 Even during quiet hours
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={s.call_details}
+                  disabled={busy}
+                  onChange={(e) => void run(async () => void (await notifyApi.save({ call_details: e.target.checked })))}
+                />
+                Say what it&apos;s about (off: only &quot;something needs you&quot;, safer if voicemail answers)
               </label>
               <form
                 className="flex gap-2"

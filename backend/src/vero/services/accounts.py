@@ -29,6 +29,7 @@ from vero.models import (
     ShareLink,
     Skill,
     User,
+    VoiceWord,
 )
 from vero.security import totp
 from vero.security.crypto import DecryptionError, SecretBox
@@ -146,6 +147,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
     )
     audit = db.scalars(select(AuditLog).where(AuditLog.user_id == user.id).order_by(AuditLog.id))
     prefs = db.get(NotifySettings, user.id)
+    voice_words = db.scalars(select(VoiceWord).where(VoiceWord.user_id == user.id))
     return {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
@@ -250,6 +252,7 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             }
             for g in goals
         ],
+        "voice_words": [{"heard": w.heard, "meant": w.meant} for w in voice_words],
         "urgent_calls": (
             {
                 "phone": prefs.phone,

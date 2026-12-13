@@ -157,6 +157,12 @@ REGISTRY: dict[str, Pref] = {
             "interrupt.",
         ),
         Pref(
+            "voice.name_hints", "bool", True, "Help it hear your names", "Voice",
+            "With each recording, the names of people, projects, places and organisations "
+            "in your knowledge graph (and words you corrected) go to the speech service as "
+            "hints, so local names are spelled right. Off: only your corrected words.",
+        ),
+        Pref(
             "voice.keep_recordings", "bool", False, "Keep voice recordings", "Voice",
             "Off: what you say is turned into text and the recording is thrown away at once. "
             "On: recordings are kept with the chat (deleted with it).",

@@ -17,8 +17,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from vero.api.deps import current_user, get_db
-from vero.api.schemas import In
-from vero.models import Conversation, User, VoiceClip
+from vero.api.schemas import In, ObjId
+from vero.models import Conversation, User, VoiceClip, VoiceWord
+from vero.services import voice_words as words
 from vero.voice import MAX_AUDIO_BYTES, AudioRejected, VoiceError, check_audio, speakable
 
 router = APIRouter(prefix="/api/voice", tags=["voice"])
@@ -119,10 +120,16 @@ async def transcribe(
         )
     except AudioRejected as exc:
         raise HTTPException(400, str(exc)) from None
+    with request.app.state.db.session() as db:
+        me = db.get(User, user.id)
+        graph = bool(me and request.app.state.prefs.value(db, me, "voice.name_hints"))
+        prompt = words.hints(db, user.id, graph=graph) or None
+        mine = words.list_words(db, user.id)
     try:
-        text = await v.stt.transcribe(data, kind, language)
+        text = await v.stt.transcribe(data, kind, language, prompt)
     except VoiceError as exc:
         raise HTTPException(502, str(exc)) from None
+    text = words.fix(text, mine)
     kept = False
     with request.app.state.db.session() as db:
         if not partial and bool(request.app.state.prefs.value(db, user, "voice.keep_recordings")):
@@ -175,3 +182,43 @@ async def speak(
     return StreamingResponse(
         rest(), media_type=v.tts.media_type, headers={"cache-control": "no-store"}
     )
+
+
+# -- words it keeps getting wrong -----------------------------------------------------------
+class WordIn(In):
+    heard: str = Field(min_length=1, max_length=60)
+    meant: str = Field(min_length=1, max_length=60)
+
+
+class WordOut(BaseModel):
+    id: str
+    heard: str
+    meant: str
+
+
+@router.get("/words", response_model=list[WordOut])
+def list_words(user: User = Depends(current_user), db: Session = Depends(get_db)) -> list[WordOut]:
+    return [WordOut(id=w.id, heard=w.heard, meant=w.meant) for w in words.list_words(db, user.id)]
+
+
+@router.post("/words", response_model=WordOut, status_code=201)
+def add_word(
+    body: WordIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> WordOut:
+    try:
+        w = words.add_word(db, user.id, body.heard, body.meant)
+    except words.WordError as exc:
+        raise HTTPException(400, str(exc)) from None
+    db.commit()
+    return WordOut(id=w.id, heard=w.heard, meant=w.meant)
+
+
+@router.delete("/words/{wid}", status_code=204)
+def delete_word(
+    wid: ObjId, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> None:
+    w = db.get(VoiceWord, wid)
+    if w is None or w.user_id != user.id:
+        raise HTTPException(404, "Not found")
+    db.delete(w)
+    db.commit()

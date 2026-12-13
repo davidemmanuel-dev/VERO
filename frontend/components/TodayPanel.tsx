@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   api,
+  notifyApi,
   type FollowUp,
   type Goal,
+  type NeedsYou,
   type PrefItem,
   type Reviews,
   type ScheduledTask,
@@ -19,6 +21,52 @@ import {
 import { IconShield } from "./Icons";
 import { errText } from "./KnowledgePanel";
 import { WhenTaskForm } from "./WhenTaskForm";
+
+const CALL_LABEL: Record<string, string> = {
+  placed: "Vero called",
+  answered: "You answered Vero's call",
+  missed: "Missed call",
+  unknown: "Vero called",
+};
+
+function NeedsYouSection({
+  items,
+  busy,
+  act,
+}: {
+  items: NeedsYou[];
+  busy: boolean;
+  act: (fn: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <section aria-label="Needs you" className="space-y-2 rounded-2xl border border-red-400/30 bg-red-500/[0.06] p-3">
+      <h3 className="text-sm font-semibold text-red-200">Needs you</h3>
+      <ul className="space-y-2">
+        {items.map((n) => (
+          <li key={n.id} aria-label={n.title} className="space-y-1 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 flex-1 font-medium text-white">{n.title}</span>
+              {n.level === "urgent" && <span className="rounded-full bg-red-500/20 px-2 text-xs text-red-200">Urgent</span>}
+              {n.call && <span className="rounded-full bg-white/10 px-2 text-xs text-zinc-300">{CALL_LABEL[n.call] ?? "Vero called"}</span>}
+            </div>
+            {n.body && <p className="text-xs text-zinc-400">{n.body}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => void act(() => notifyApi.ack(n.id))} className={chip}>
+                Got it
+              </button>
+              {n.can_call_again && (
+                <button type="button" disabled={busy} onClick={() => void act(() => notifyApi.callAgain(n.id))} className={chip}>
+                  Call me again in 15 min
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 type Props = { onClose: () => void; onChanged?: () => void; onOpenTasks?: () => void };
 
@@ -575,6 +623,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
   const [canSearch, setCanSearch] = useState(false);
   const [inboxPref, setInboxPref] = useState<PrefItem | null>(null);
   const [agenda, setAgenda] = useState<Agenda | null>(null);
+  const [needs, setNeeds] = useState<NeedsYou[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -597,6 +646,10 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
         .toolSettings()
         .then((ts) => setCanSearch(ts.tools.some((x) => x.name === "web_search")))
         .catch(() => setCanSearch(false));
+      notifyApi
+        .needs()
+        .then(setNeeds)
+        .catch(() => setNeeds([]));
       api
         .prefs()
         .then((p) => setInboxPref(p.items.find((x) => x.key === "review.inbox") ?? null))
@@ -720,6 +773,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
           </p>
         )}
 
+        <NeedsYouSection items={needs} busy={busy} act={act} />
         <AgendaSection agenda={agenda} />
         <section aria-label="Suggestions" className="space-y-2">
           <h3 className="text-sm font-semibold text-zinc-200">

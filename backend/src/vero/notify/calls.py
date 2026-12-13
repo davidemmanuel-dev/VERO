@@ -24,6 +24,7 @@ from vero.config import Settings
 log = logging.getLogger("vero.calls")
 
 E164 = re.compile(r"^\+[1-9]\d{7,14}$")
+SID = re.compile(r"^CA[0-9a-fA-F]{32}$")
 API = "https://api.twilio.com/2010-04-01"
 RING_SECONDS = 30
 MAX_WORDS = 400
@@ -62,24 +63,34 @@ class Caller:
         s = self.settings
         return bool(s.twilio_account_sid and s.twilio_auth_token and s.twilio_from)
 
-    async def call(self, to: str, text: str) -> None:
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=self.transport, timeout=20, follow_redirects=False)
+
+    def _auth(self) -> tuple[str, str]:
+        s = self.settings
+        token = s.twilio_auth_token.get_secret_value() if s.twilio_auth_token else ""
+        return (s.twilio_account_sid or "", token)
+
+    async def call(self, to: str, text: str) -> str:
+        """Places the call; returns the provider's id for it ("" if it gave none)."""
         s = self.settings
         if not self.available or s.twilio_auth_token is None:
             raise CallError("Calls aren't set up on this server")
         to = clean_number(to)
         sid = s.twilio_account_sid or ""
         try:
-            async with httpx.AsyncClient(
-                transport=self.transport, timeout=20, follow_redirects=False
-            ) as client:
+            async with self._client() as client:
                 r = await client.post(
                     f"{API}/Accounts/{sid}/Calls.json",
-                    auth=(sid, s.twilio_auth_token.get_secret_value()),
+                    auth=self._auth(),
                     data={
                         "To": to,
                         "From": s.twilio_from or "",
                         "Twiml": twiml(text),
                         "Timeout": str(RING_SECONDS),
+                        # Tells a person from voicemail, so a call taken by voicemail
+                        # counts as missed (read back later; no webhook).
+                        "MachineDetection": "Enable",
                     },
                 )
         except httpx.HTTPError as exc:
@@ -87,3 +98,29 @@ class Caller:
         if r.status_code >= 400:
             log.warning("call refused by the provider: HTTP %s", r.status_code)
             raise CallError(f"The call provider refused it (HTTP {r.status_code})")
+        try:
+            got = str(r.json().get("sid") or "")
+        except ValueError:
+            got = ""
+        return got if SID.fullmatch(got) else ""
+
+    async def outcome(self, call_sid: str) -> str | None:
+        """How a placed call went: "answered", "missed", or None while it's still going
+        (or can't be read now)."""
+        if not self.available or not SID.fullmatch(call_sid):
+            return None
+        sid = self.settings.twilio_account_sid or ""
+        try:
+            async with self._client() as client:
+                r = await client.get(f"{API}/Accounts/{sid}/Calls/{call_sid}.json",
+                                     auth=self._auth())  # fmt: skip
+            got = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return None
+        status = str(got.get("status") or "")
+        if status in ("busy", "no-answer", "failed", "canceled"):
+            return "missed"
+        if status != "completed":
+            return None
+        answered_by = str(got.get("answered_by") or "")
+        return "missed" if answered_by.startswith(("machine", "fax")) else "answered"
