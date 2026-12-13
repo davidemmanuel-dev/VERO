@@ -431,8 +431,19 @@ cd frontend && npm ci --ignore-scripts && npm run dev   # http://localhost:3000
 cd frontend && npm run build && npx playwright test
 ```
 
-CI (`.github/workflows/ci.yml`) runs ruff, mypy, pytest, pip-audit, eslint, the Next
-build, npm audit, Playwright, and a `docker compose` smoke test.
+CI (`.github/workflows/ci.yml`) runs a secret scan of the whole git history (gitleaks),
+ruff, mypy, pytest, pip-audit, eslint, the Next build, npm audit, Playwright, and a
+`docker compose` smoke test.
+
+Scan for secrets before you push (works the same on Windows, macOS and Linux):
+
+```bash
+docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact /repo
+```
+
+If it finds a real key, don't just delete it: it stays in the git history. Revoke it at the
+provider, make a new one and keep it only in `.env`. A value that is known to be fake (test
+data) can be listed by its fingerprint in `.gitleaksignore`.
 
 ## Research
 
