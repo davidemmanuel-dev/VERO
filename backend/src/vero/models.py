@@ -268,6 +268,8 @@ class KnowledgeBase(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str] = mapped_column(Text, default="")
+    # Sensitive: never searched for, or embedded by, a cloud service (see SECURITY.md).
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -337,6 +339,8 @@ class Memory(Base):
     status: Mapped[str] = mapped_column(String(16))  # pending | active
     source: Mapped[str] = mapped_column(String(16))  # user | assistant
     flagged: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Sensitive: shown only to a local model (Private chats), never to a cloud one.
+    sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
     )

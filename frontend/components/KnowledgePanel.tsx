@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { api, ApiError, uploadFile, type Doc, type KnowledgeBase, type Storage } from "@/lib/api";
+import { IconShield } from "./Icons";
 
 type Props = { onClose: () => void; onChanged?: () => void };
 
@@ -252,7 +253,39 @@ export default function KnowledgePanel({ onClose, onChanged }: Props) {
                       <span className="block truncate font-medium">{k.name}</span>
                       <span className="text-xs text-zinc-500">
                         {k.documents} {k.documents === 1 ? "document" : "documents"}
+                        {k.sensitive && (
+                          <span className="ml-2 inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-300">
+                            <IconShield className="h-3 w-3" />
+                            Sensitive: Vero won&rsquo;t search it
+                          </span>
+                        )}
                       </span>
+                    </button>
+                    <button
+                      className={btn}
+                      aria-pressed={k.sensitive}
+                      aria-label={`Sensitive: ${k.name}`}
+                      title={
+                        k.sensitive
+                          ? "Sensitive: no cloud model searches it, and its files aren't sent for embedding. Click to allow again."
+                          : "Mark sensitive: Vero (a cloud model) will never search it, and its files are never sent for embedding."
+                      }
+                      onClick={async () => {
+                        if (
+                          !k.sensitive &&
+                          !window.confirm(
+                            `Mark "${k.name}" sensitive? Vero will stop searching it in chats and tasks, and its search ` +
+                              "becomes keyword-only (its embeddings are deleted). You can still open its documents here.",
+                          )
+                        )
+                          return;
+                        await api
+                          .patchKnowledgeBase(k.id, { sensitive: !k.sensitive })
+                          .catch((e) => setError(errText(e)));
+                        await load();
+                      }}
+                    >
+                      {k.sensitive ? "Sensitive ✓" : "Sensitive"}
                     </button>
                     <button
                       className={btn}

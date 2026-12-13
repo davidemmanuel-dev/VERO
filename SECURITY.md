@@ -88,6 +88,29 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   shown as links rather than loaded**, so a prompt-injected image URL cannot quietly leak
   data. The CSP `img-src` blocks remote images as a second layer.
 
+- ✅ (Finish 4) **Sensitive memories and knowledge bases.** A label the owner sets (Memory and
+  Knowledge panels, `PATCH /api/memory/{id}` and `/api/knowledge/{id}`, owner-only, audited).
+  The server enforces it at the few places these reach a model, whatever the app sends:
+  - **Memories:** memories reach a model only through the chat service's system prompt
+    (chats, scheduled tasks, Telegram; watchers never read them). Unless the chat is private,
+    it is built from non-sensitive memories only; `memory_search` never returns a sensitive one, and
+    `memory_forget` answers "no memory with that id" for it. Private chats, answered only by
+    a local model, read all memories.
+  - **Knowledge bases:** a sensitive base is left out of every chat's search scope, so
+    `knowledge_search` and Deep Research never see its passages (local models have no tools,
+    so no model searches it). Its documents are never sent to the embedding service, which may
+    be in the cloud: marking a base sensitive deletes the vectors it already has (and a file
+    still being read when it is marked is saved without them); new files are keyword-indexed
+    only. Unmarking does not re-embed.
+  - The owner still sees, opens, edits, exports and deletes everything; the label is kept in
+    the account export.
+  - Not covered: files you attach to a chat yourself (attaching is choosing to send), the
+    knowledge graph, and text you type into a cloud chat.
+  - *Tests:* `tests/test_sensitive.py` (6: the prompt with and without the label, the memory
+    tools, search scope and sources, the embedding service never called and old vectors
+    dropped, owner-only, export), `tests/test_private.py` (a sensitive memory reaches the local
+    model and the zero-outbound check still holds), `e2e/sensitive.spec.ts`.
+
 ### T3. Data leakage between users
 - ✅ **Temporary chats** don't read or suggest memories, get no generated title, are left out of
   the chat list and search, and are erased (messages, search index, attached files, Agent SDK
@@ -931,7 +954,8 @@ shell tools. Vero disables all of that explicitly:
     another model, or the local endpoint is gone, the turn stops with an error rather than
     falling back to the cloud. Compaction checks the same.
   - No tools (so no web, connections, accounts, files or code), no "/name" connection
-    prompts, no memory (neither read nor suggested), no Deep Research, no Auto routing
+    prompts, no memory suggestions or memory tools (it does read the memories, sensitive ones
+    included: only the local model sees them), no Deep Research, no Auto routing
     classifier (rules only), no sharing, and no server speech (transcribe and speak refuse a
     private chat; the app also hides the microphone). Titles and self-checks use the same
     local model.

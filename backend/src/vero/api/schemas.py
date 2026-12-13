@@ -368,17 +368,20 @@ class ModeIn(In):
 class KnowledgeBaseIn(In):
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=2000)
+    sensitive: bool = False
 
 
 class KnowledgeBasePatch(In):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
+    sensitive: bool | None = None
 
 
 class KnowledgeBaseOut(BaseModel):
     id: str
     name: str
     description: str
+    sensitive: bool
     created_at: datetime
     documents: int
 
@@ -435,6 +438,12 @@ class UploadProgressOut(BaseModel):
 # -- memory (M4) ------------------------------------------------------------------------
 class MemoryIn(In):
     content: str = Field(min_length=1, max_length=600)
+    sensitive: bool = False
+
+
+class MemoryPatch(In):
+    content: str | None = Field(default=None, min_length=1, max_length=600)
+    sensitive: bool | None = None
 
 
 class MemoryApproveIn(In):
@@ -452,6 +461,7 @@ class MemoryOut(BaseModel):
     status: Literal["pending", "active"]
     source: Literal["user", "assistant"]
     flagged: bool
+    sensitive: bool
     conversation_id: str | None
     created_at: datetime
     updated_at: datetime

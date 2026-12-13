@@ -69,7 +69,7 @@ from vero.services.compaction import (
     summary_info,
     transcript,
 )
-from vero.services.memory import get_memory, list_memories, memory_block
+from vero.services.memory import get_memory, memories_for_model, memory_block
 from vero.services.modes import pick_model, turn_mode
 from vero.services.prefs import Prefs
 from vero.services.research import RESEARCH_TOOLS
@@ -480,13 +480,14 @@ class ChatService:
                         "This thinking mode would use a cloud model, which a private chat can't."
                     )
                 provider, local_model = self.registry.resolve(tm.model_id)
-            # Temporary chats neither use nor suggest memories.
-            memory_on = (
+            # Temporary chats neither use nor suggest memories. A private chat reads them
+            # (sensitive ones too: only the local model sees them) but has no memory tools.
+            memory_read = (
                 self.settings.enable_memory
                 and bool(user and self.prefs.value(db, user, "memory.enabled"))
                 and not conv.temporary
-                and not conv.private
             )
+            memory_on = memory_read and not conv.private
             skills = usable_skills(db, user_id, self.settings)
             runtime = None
             # No tools in a private chat: nothing that reads the web, an account or a
@@ -517,10 +518,11 @@ class ChatService:
             system_extra = ""
             if runtime is not None and SKILL_USE.name in runtime.tools:
                 system_extra += skills_block(skills)
-            if memory_on:
+            if memory_read:
                 tools = runtime.tools if runtime is not None else {}
+                # Sensitive memories never go to a cloud model, in any chat or task.
                 system_extra += memory_block(
-                    list_memories(db, user_id, "active"),
+                    memories_for_model(db, user_id, local=conv.private),
                     self.settings.memory_prompt_chars,
                     tools="memory_propose" in tools,
                     searchable="memory_search" in tools,

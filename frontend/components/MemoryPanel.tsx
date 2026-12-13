@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type Memory, type MemoryList } from "@/lib/api";
 import { errText } from "./KnowledgePanel";
+import { IconShield } from "./Icons";
 
 const btn = "min-h-6 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700 disabled:opacity-50";
 const primary = "min-h-6 rounded-lg vero-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50";
@@ -139,7 +140,39 @@ function SavedMemory({ memory, onChanged }: { memory: Memory; onChanged: () => v
         </div>
       ) : (
         <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">{memory.content}</p>
+          <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">
+            {memory.sensitive && (
+              <span className="mr-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-300">
+                <IconShield className="h-3.5 w-3.5" />
+                Local only
+              </span>
+            )}
+            {memory.content}
+          </p>
+          <button
+            type="button"
+            className={`min-h-6 px-1 text-sm ${
+              memory.sensitive ? "text-emerald-600 dark:text-emerald-300" : "text-zinc-600 dark:text-zinc-400"
+            }`}
+            aria-pressed={memory.sensitive}
+            aria-label={`Sensitive: ${memory.content}`}
+            title={
+              memory.sensitive
+                ? "Sensitive: only Private chats (your local model) can use it. Click to allow cloud models again."
+                : "Mark sensitive: cloud models will never see it; only Private chats can use it."
+            }
+            onClick={async () => {
+              setError(null);
+              try {
+                await api.setMemorySensitive(memory.id, !memory.sensitive);
+              } catch (e) {
+                setError(errText(e));
+              }
+              onChanged();
+            }}
+          >
+            Sensitive
+          </button>
           <button
             type="button"
             className="min-h-6 px-1 text-sm text-zinc-600 dark:text-zinc-400"
@@ -284,6 +317,10 @@ export default function MemoryPanel({ onClose, onChanged }: Props) {
               <h3 className="text-sm font-medium">
                 Saved ({saved.length} of {data.max_items})
               </h3>
+              <p className="mt-0.5 text-xs text-zinc-500">
+                Mark a memory <strong>Sensitive</strong> and no cloud model ever sees it, in any chat or
+                task. Only Private chats, answered by your own local model, use it.
+              </p>
               {saved.length === 0 ? (
                 <p className="py-2 text-sm text-zinc-500">Nothing saved yet.</p>
               ) : (

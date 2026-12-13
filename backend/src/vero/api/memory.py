@@ -15,6 +15,7 @@ from vero.api.schemas import (
     MemoryIn,
     MemoryListOut,
     MemoryOut,
+    MemoryPatch,
     MemorySettingsIn,
     ObjId,
 )
@@ -30,6 +31,7 @@ from vero.services.memory import (
     edit_memory,
     get_memory,
     list_memories,
+    set_memory_sensitive,
 )
 from vero.services.prefs import PrefError
 
@@ -92,7 +94,7 @@ def add(
     db: Session = Depends(get_db),
 ) -> MemoryOut:
     try:
-        m = add_memory(db, _settings(request), user.id, body.content)
+        m = add_memory(db, _settings(request), user.id, body.content, sensitive=body.sensitive)
     except MemoryRejected as exc:
         raise _rejected(exc) from None
     db.commit()
@@ -101,13 +103,16 @@ def add(
 
 @router.patch("/{mid}", response_model=MemoryOut)
 def edit(
-    mid: ObjId, body: MemoryIn, user: User = Depends(current_user), db: Session = Depends(get_db)
+    mid: ObjId, body: MemoryPatch, user: User = Depends(current_user), db: Session = Depends(get_db)
 ) -> MemoryOut:
     m = _owned(db, user, mid)
     try:
-        edit_memory(db, m, body.content)
+        if body.content is not None:
+            edit_memory(db, m, body.content)
     except MemoryRejected as exc:
         raise _rejected(exc) from None
+    if body.sensitive is not None:
+        set_memory_sensitive(db, m, body.sensitive)
     db.commit()
     return _out(m)
 

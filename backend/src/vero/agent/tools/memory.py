@@ -67,7 +67,12 @@ async def _search(ctx: ToolContext, a: MemorySearch) -> str:
         items = list(
             db.scalars(
                 select(Memory)
-                .where(Memory.user_id == ctx.user_id, Memory.status == "active")
+                .where(
+                    Memory.user_id == ctx.user_id,
+                    Memory.status == "active",
+                    # Tools run only for cloud-capable chats: sensitive ones stay out.
+                    Memory.sensitive.is_(False),
+                )
                 .order_by(Memory.updated_at.desc())
             )
         )
@@ -80,7 +85,7 @@ async def _search(ctx: ToolContext, a: MemorySearch) -> str:
 async def _forget(ctx: ToolContext, a: MemoryForget) -> str:
     with ctx.db.session() as db:
         m = get_memory(db, ctx.user_id, a.id)
-        if m is None:
+        if m is None or m.sensitive:  # never shown to this model, so never its to delete
             raise ToolError("No memory with that id")
         delete_memory(db, m, action="memory.forgotten")
         db.commit()
