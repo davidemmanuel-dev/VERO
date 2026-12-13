@@ -157,7 +157,32 @@ export type ReviewSetting = {
   private: boolean;
   task_id: string;
 };
-export type Reviews = { daily?: ReviewSetting; weekly?: ReviewSetting };
+export type Reviews = { daily?: ReviewSetting; weekly?: ReviewSetting; morning?: ReviewSetting };
+export type Goal = {
+  id: string;
+  title: string;
+  why: string;
+  target_date: string | null;
+  status: "active" | "done" | "dropped";
+  sensitive: boolean;
+  progress: { at: string; text: string }[];
+  last_progress_at: string | null;
+  created_at: string;
+};
+export type SuggestionAction =
+  | { type: "add_todo"; title: string }
+  | { type: "snooze_todo"; todo_id: string }
+  | { type: "open"; panel: "tasks" | "goals" };
+export type Suggestion = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  action: SuggestionAction | null;
+  sensitive: boolean;
+  created_at: string;
+};
+export type SuggestionKind = { kind: string; label: string; muted: boolean; accepted: number; dismissed: number };
 export type PendingAction = {
   id: string;
   task_id: string | null;
@@ -686,9 +711,25 @@ export const api = {
   syncNow: (id: string) => request<SyncSource>("POST", `/api/sync/${id}/run`),
   disconnectGoogle: () => request<{ revoked: boolean }>("DELETE", "/api/integrations/google"),
   tasks: () => request<ScheduledTask[]>("GET", "/api/tasks"),
+  goals: () => request<Goal[]>("GET", "/api/goals"),
+  createGoal: (body: { title: string; why?: string; target_date?: string | null; sensitive?: boolean }) =>
+    request<Goal>("POST", "/api/goals", body),
+  editGoal: (
+    id: string,
+    body: { title?: string; why?: string; target_date?: string | null; status?: Goal["status"]; sensitive?: boolean },
+  ) => request<Goal>("PATCH", `/api/goals/${id}`, body),
+  goalProgress: (id: string, text: string) => request<Goal>("POST", `/api/goals/${id}/progress`, { text }),
+  deleteGoal: (id: string) => request<void>("DELETE", `/api/goals/${id}`),
+  suggestions: () => request<Suggestion[]>("GET", "/api/suggestions"),
+  acceptSuggestion: (id: string) =>
+    request<{ type: string; panel?: string | null; gone?: boolean }>("POST", `/api/suggestions/${id}/accept`),
+  dismissSuggestion: (id: string) => request<void>("POST", `/api/suggestions/${id}/dismiss`),
+  suggestionKinds: () => request<SuggestionKind[]>("GET", "/api/suggestions/kinds"),
+  muteSuggestionKind: (kind: string, muted: boolean) =>
+    request<SuggestionKind[]>("PUT", `/api/suggestions/kinds/${kind}`, { muted }),
   reviews: () => request<Reviews>("GET", "/api/reviews"),
   setReview: (
-    kind: "daily" | "weekly",
+    kind: "daily" | "weekly" | "morning",
     body: { enabled: boolean; time: string; day?: string | null; timezone: string; private?: boolean },
   ) =>
     request<Reviews>("PUT", `/api/reviews/${kind}`, body),

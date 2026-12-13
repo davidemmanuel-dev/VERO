@@ -292,7 +292,7 @@ def reviews(user: User = Depends(current_user), db: Session = Depends(get_db)) -
 
 @router.put("/reviews/{kind}")
 def set_review(
-    kind: Literal["daily", "weekly"],
+    kind: Literal["daily", "weekly", "morning"],
     body: ReviewIn,
     request: Request,
     user: User = Depends(current_user),

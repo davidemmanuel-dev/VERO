@@ -122,10 +122,27 @@ Report vulnerabilities privately to the repository owner; do not open public iss
   - **Leak fixed:** a review lists recent chat titles, and it used to include private chats'
     titles (written by the local model from private content) even when a cloud model wrote
     the review. Now a review lists private chats only when it is itself private.
-  - *Tests:* `tests/test_private_tasks.py` (8: zero outbound connections and no cloud call
+  - *Tests (Finish 5):* `tests/test_private_tasks.py` (8: zero outbound connections and no cloud call
     for a private task and a private review, the sensitive memory reaches the local model,
     no tools, no fallback, 400 without a local model, a new chat on switching, the review
     default, private titles kept from a cloud review), `e2e/private-tasks.spec.ts`.
+
+- ✅ (Finish 6) **Chief of staff: goals, suggestions, morning check-in.** Built so Vero
+  proposes and the user decides:
+  - **Suggestions** come from fixed rules over the user's own rows (overdue reminders,
+    quiet or nearly due goals, approvals waiting a day); no model writes them, and nothing
+    leaves the server to make them. **Accepting** one does a single local, reversible step:
+    add a to-do or move a reminder to the next day. "Open" suggestions only point the app
+    at a panel: opening the approvals does not approve anything. Each is made once (a
+    unique key), at most 20 wait at a time, and a whole kind can be muted. All accept,
+    dismiss and mute decisions are audited.
+  - **Goals** are per user (404 for anyone else) and in the account export. A
+    **sensitive** goal, and suggestions about it, are left out of any check-in or review a
+    cloud model writes, like sensitive memories.
+  - The **morning check-in** is a review: facts read from the database, the model writes
+    them up with **no tools**, the facts are fenced as data, and its prompt can't be edited
+    as a task. Private (local model) by default when one is set up.
+  - *Tests:* `tests/test_chief.py` (11), `e2e/today.spec.ts`.
 
 ### T3. Data leakage between users
 - ✅ **Temporary chats** don't read or suggest memories, get no generated title, are left out of

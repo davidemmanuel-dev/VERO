@@ -21,6 +21,7 @@ from vero.api import (
     artifacts,
     auth,
     chats,
+    chief,
     extensions,
     graph,
     integrations,
@@ -299,6 +300,7 @@ def create_app(
     app.include_router(notifications.router)
     app.include_router(usage.router)
     app.include_router(security_api.router)
+    app.include_router(chief.router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:
