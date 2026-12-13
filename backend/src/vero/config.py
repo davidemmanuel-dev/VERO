@@ -151,7 +151,7 @@ class Settings(BaseSettings):
     research_max_questions: int = Field(default=6, ge=1, le=8)
     research_max_sources: int = Field(default=12, ge=1, le=40)
     research_sources_per_question: int = Field(default=3, ge=1, le=6)
-    research_max_calls: int = Field(default=10, ge=2, le=30)
+    research_max_calls: int = Field(default=12, ge=2, le=30)
     research_max_budget_usd: float = Field(default=1.0, gt=0, le=20)
     research_concurrency: int = Field(default=3, ge=1, le=6)
     # Usage and cost (services/usage.py). The monthly budget covers every model call on

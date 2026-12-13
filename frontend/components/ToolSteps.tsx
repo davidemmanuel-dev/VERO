@@ -35,6 +35,7 @@ const LABELS: Record<string, string> = {
   Agent: "Asked a helper",
   research_plan: "Planned the research",
   research_question: "Researched",
+  research_critic: "Challenged the findings",
   research_report: "Wrote the report",
   artifact_create: "Made an artifact",
   artifact_update: "Updated an artifact",
