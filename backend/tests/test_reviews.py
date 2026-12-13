@@ -171,3 +171,31 @@ def test_reviews_are_per_person(app: FastAPI, owner: TestClient) -> None:
     with app.state.db.session() as db:
         facts = reviews.gather(db, _uid(app, "friend"), now - timedelta(days=1), now, "UTC")
     assert "Planning the garden" not in facts and "Open to-dos: 0" in facts
+
+
+def test_the_weekly_review_checks_on_decisions(app: FastAPI, owner: TestClient) -> None:
+    from vero.models import ScheduledTask
+
+    uid = _uid(app)
+    ent = owner.post("/api/graph/entities", json={"name": "Vero", "kind": "project"}).json()
+    now = datetime.now(UTC)
+    for value, days in (("freeze new features until launch", 10), ("use SQLite", 200)):
+        r = owner.post(
+            "/api/graph/relations",
+            json={
+                "subject_id": ent["id"],
+                "predicate": "decided",
+                "value": value,
+                "when": (now - timedelta(days=days)).date().isoformat(),
+            },
+        )
+        assert r.status_code == 201, r.text
+    weekly = ScheduledTask(user_id=uid, review="weekly", timezone="UTC", private=False)
+    daily = ScheduledTask(user_id=uid, review="daily", timezone="UTC", private=False)
+    with app.state.db.session() as db:
+        w = reviews.build_prompt(db, weekly, now)
+        d = reviews.build_prompt(db, daily, now)
+    assert "Check on decisions" in w and "at most one" in w
+    assert "Decisions you recorded (last 90 days): 1" in w
+    assert "freeze new features until launch" in w and "use SQLite" not in w  # 200 days old
+    assert "Check on decisions" not in d and "Decisions you recorded" not in d
