@@ -157,6 +157,11 @@ REGISTRY: dict[str, Pref] = {
             "interrupt.",
         ),
         Pref(
+            "voice.model", "model", None, "Model for spoken replies", "Voice",
+            "What answers when you talk (the mic, Call Vero, Hey Vero). Empty: the chat's own "
+            "model. vero voicecheck times each one on your server."
+        ),
+        Pref(
             "voice.name_hints", "bool", True, "Help it hear your names", "Voice",
             "With each recording, the names of people, projects, places and organisations "
             "in your knowledge graph (and words you corrected) go to the speech service as "

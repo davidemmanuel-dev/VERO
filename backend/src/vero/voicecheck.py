@@ -15,11 +15,14 @@ import io
 import re
 import time
 import wave
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass, replace
+from typing import cast
 
 from vero.config import Settings
-from vero.providers.base import ChatRequest, TextDelta, TurnDone, TurnError
-from vero.providers.claude import DEFAULT_SYSTEM_PROMPT
+from vero.providers.base import ChatRequest, ProviderEvent, TextDelta, TurnDone, TurnError
+from vero.providers.claude import DEFAULT_SYSTEM_PROMPT, ClaudeProvider
 from vero.providers.registry import build_registry
 from vero.security.redact import redact
 from vero.services.spoken import spoken_block
@@ -75,7 +78,10 @@ async def _speech(settings: Settings, out: list[Check]) -> bytes | None:
             first = first or time.monotonic() - t0
             size += len(chunk)
     except VoiceError as exc:
-        out.append(Check("Vero's voice", False, f"{exc} — {_hint(str(exc))}"))
+        text = _explain(str(exc))
+        if "401" in text or "LocalProtocolError" in text:
+            text += _key_shape(settings)
+        out.append(Check("Vero's voice", False, text))
         return None
     total = time.monotonic() - t0
     ok = size > 1000
@@ -110,7 +116,7 @@ async def _listening(settings: Settings, pcm: bytes | None, out: list[Check]) ->
         ok = _similar(PHRASE, text) >= 0.6
         out.append(Check("Hearing you (upload)", ok, f'"{text}" in {_ms(took)}'))
     except VoiceError as exc:
-        out.append(Check("Hearing you (upload)", False, f"{exc} — {_hint(str(exc))}"))
+        out.append(Check("Hearing you (upload)", False, _explain(str(exc))))
     if voice.live is None:
         out.append(Check("Live words", None, "off (VERO_ELEVENLABS_LIVE=false or not ElevenLabs)"))
         return
@@ -150,7 +156,7 @@ async def _listening(settings: Settings, pcm: bytes | None, out: list[Check]) ->
         )
     except (VoiceError, TimeoutError) as exc:
         why = str(exc) or "no answer in time"
-        out.append(Check("Live words", False, f"{why} — {_hint(why)}"))
+        out.append(Check("Live words", False, _explain(why)))
 
 
 async def _reply(settings: Settings, model_id: str, name: str, out: list[Check]) -> None:
@@ -170,22 +176,29 @@ async def _reply(settings: Settings, model_id: str, name: str, out: list[Check])
         effort="low",
     )
     t0 = time.monotonic()
-    first = 0.0
+    first = done = 0.0
     text = ""
+    failed = ""
     try:
-        async for ev in provider.stream(req):
-            if isinstance(ev, TextDelta):
-                first = first or time.monotonic() - t0
-                text += ev.text
-            elif isinstance(ev, TurnError):
-                out.append(Check("Vero's answer", False, redact(ev.message)[:200]))
-                return
-            elif isinstance(ev, TurnDone):
-                break
+        # Read to the end, past TurnDone: stopping early cancels the provider while its
+        # CLI process is still closing ("Event loop is closed" at exit).
+        async with aclosing(
+            cast(AsyncGenerator[ProviderEvent, None], provider.stream(req))
+        ) as events:
+            async for ev in events:
+                if isinstance(ev, TextDelta):
+                    first = first or time.monotonic() - t0
+                    text += ev.text
+                elif isinstance(ev, TurnError) and not failed:
+                    failed = redact(ev.message)[:200]
+                elif isinstance(ev, TurnDone):
+                    done = time.monotonic() - t0
     except Exception as exc:
-        out.append(Check("Vero's answer", False, redact(str(exc))[:200]))
+        failed = failed or redact(str(exc))[:200]
+    if failed:
+        out.append(Check("Vero's answer", False, failed))
         return
-    total = time.monotonic() - t0
+    total = done or time.monotonic() - t0
     sentences = len(re.findall(r"[.!?](\s|$)", text.strip())) or 1
     plain = not re.search(r"(^|\n)\s*([-*#>]|\d+\.)\s|\*\*|`|\[.+\]\(", text)
     ok = bool(text.strip()) and plain and sentences <= 4
@@ -198,7 +211,72 @@ async def _reply(settings: Settings, model_id: str, name: str, out: list[Check])
     )
 
 
+async def _startup(settings: Settings, model_id: str, out: list[Check]) -> None:
+    """How long Claude takes to get ready before any model work: Vero starts the Claude
+    CLI for each reply. Only starts and stops it: no message, no cost."""
+    registry = build_registry(settings)
+    try:
+        provider, local = registry.resolve(model_id)
+    except Exception:
+        return
+    if not isinstance(provider, ClaudeProvider):
+        return
+    times = []
+    try:
+        for _ in range(2):  # the second is what a running server sees
+            opts = provider.build_options(
+                model=local,
+                system_prompt=DEFAULT_SYSTEM_PROMPT,
+                max_turns=1,
+                max_budget_usd=None,
+                resume=None,
+                partial=True,
+            )
+            t0 = time.monotonic()
+            async with provider.client_for(opts):
+                times.append(time.monotonic() - t0)
+    except Exception as exc:
+        out.append(Check("Claude start-up", False, redact(str(exc))[:200]))
+        return
+    out.append(
+        Check(
+            "Claude start-up",
+            True,
+            f"{_ms(times[-1])} per reply before the model starts (first {_ms(times[0])})",
+        )
+    )
+
+
+def _key_shape(settings: Settings) -> str:
+    """What is wrong with how the key is written, without showing it: the mistakes that
+    turn a good key into a 401."""
+    key = settings.elevenlabs_api_key
+    raw = key.get_secret_value() if key else ""
+    if not raw:
+        return ". VERO_ELEVENLABS_API_KEY is empty in this container"
+    notes = []
+    if raw != raw.strip():
+        notes.append("spaces or a line break around it: remove them")
+    bare = raw.strip()
+    if bare[:1] in "\"'" or bare[-1:] in "\"'":
+        notes.append("quotes around it: remove them")
+    if not bare.strip("\"'").startswith("sk_"):
+        notes.append("doesn't start with sk_ like an ElevenLabs key")
+    if not notes:
+        return f". The key this container has looks right ({len(raw)} characters)"
+    return f". The key this container has ({len(raw)} characters): " + "; ".join(notes)
+
+
+def _explain(error: str) -> str:
+    """The error, with what to do about it: ElevenLabs' own reason when it gave one."""
+    if " — " in error:
+        return error
+    return f"{error} — {_hint(error)}"
+
+
 def _hint(error: str) -> str:
+    if "LocalProtocolError" in error:
+        return "the key is written wrongly"
     if "401" in error or "auth" in error:
         return "the API key is wrong or lacks Speech to Text / Text to Speech access"
     if "404" in error:
@@ -210,6 +288,23 @@ def _hint(error: str) -> str:
     return "see the message"
 
 
+def _models_to_try(settings: Settings, model: str | None) -> list[str]:
+    """The one asked for; else one of each Claude family (fast, middle, strongest), so the
+    timings show which answers soonest on this machine; when the default is a Claude
+    model; else the default model."""
+    if model:
+        return [model]
+    if not settings.default_model.startswith("claude:"):
+        return [settings.default_model]
+    claude = [m for m in build_registry(settings).models() if m.provider == "claude"]
+    picks: list[str] = []
+    for family in ("haiku", "sonnet", "opus"):
+        found = next((m.id for m in claude if family in m.model.lower()), None)
+        if found:
+            picks.append(found)
+    return picks or [settings.default_model]
+
+
 def run(model: str | None = None, name: str = "Jordan") -> int:
     settings = Settings()
     out: list[Check] = []
@@ -217,13 +312,21 @@ def run(model: str | None = None, name: str = "Jordan") -> int:
     async def go() -> None:
         pcm = await _speech(settings, out)
         await _listening(settings, pcm, out)
-        await _reply(settings, model or settings.default_model, name, out)
+        await _startup(settings, model or settings.default_model, out)
+        for model_id in _models_to_try(settings, model):
+            await _reply(settings, model_id, name, out)
 
     asyncio.run(go())
     print("Vero voice check\n")
     for c in out:
         mark = "SKIP" if c.ok is None else ("PASS" if c.ok else "FAIL")
         print(f"  [{mark}] {c.name}: {redact(c.detail)}")
+    answers = [c for c in out if c.name == "Vero's answer" and c.ok]
+    if len(answers) > 1:
+        print(
+            "\n  Spoken replies use Settings > Voice > Model for spoken replies (empty: the chat's"
+            "\n  own). Most of each wait above is Claude start-up, the same for every model."
+        )
     failed = [c for c in out if c.ok is False]
     print("\nAll good: talk to Vero." if not failed else f"\n{len(failed)} problem(s) above.")
     return 1 if failed else 0

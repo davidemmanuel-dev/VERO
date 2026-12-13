@@ -73,6 +73,9 @@ class ChatRequest:
     effort: str | None = None
     # How the model was chosen (the Auto router's decision), for the usage records.
     route: str | None = None
+    # Start the Claude CLI for the next turn as soon as this one ends (spoken turns:
+    # the next reply then skips the CLI's start-up).
+    prewarm: bool = False
 
 
 @dataclass(frozen=True)

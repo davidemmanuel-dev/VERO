@@ -479,18 +479,28 @@ class ChatService:
             )
             self_check_pref = str(user and self.prefs.value(db, user, "chat.self_check"))
             if spoken:
-                # Said aloud: answer at once with the chat's own model, no thinking pass
-                # and no second-opinion check, which would leave the caller in silence.
+                # Said aloud: answer at once, no thinking pass and no second-opinion check,
+                # which would leave the caller in silence. The voice model (Settings ->
+                # Voice), else the chat's own.
+                models = self.registry.models()
+                chosen = user and self.prefs.value(db, user, "voice.model")
+                spoken_model = (
+                    chosen
+                    if isinstance(chosen, str) and any(m.id == chosen for m in models)
+                    else model_id
+                )
+                if conv.private:
+                    spoken_model = model_id  # never leaves the local model
                 tm = replace(
                     turn_mode(
                         "quick",
-                        model_id,
-                        self.registry.models(),
+                        spoken_model,
+                        models,
                         max_budget_usd=self.settings.max_budget_usd,
                         deep_max_budget_usd=self.settings.deep_max_budget_usd,
                         show_reasoning=False,
                     ),
-                    model_id=model_id,
+                    model_id=spoken_model,
                 )
                 self_check_pref = "off"
             if tm.model_id != model_id:
@@ -678,6 +688,7 @@ class ChatService:
                     thinking=tm.thinking,
                     effort=tm.effort,
                     route=route.label() if route is not None else None,
+                    prewarm=spoken and not research,
                 ),
             }
 

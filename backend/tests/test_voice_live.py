@@ -6,6 +6,7 @@ SDK's protocol and checks each request strictly."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
 import threading
@@ -281,7 +282,7 @@ async def test_elevenlabs_batch_and_speech_against_the_standin(
     assert audio[:3] == b"ID3" or audio[:2] in (b"\xff\xfb", b"\xff\xf3") or audio[:4] == b"RIFF"
     assert standin.app.state.log[-1]["tts"]["output_format"] == "mp3_44100_128"
     missing = ElevenLabsTTS(standin_url, "eleven_flash_v2_5", "missing", standin.KEY)
-    with pytest.raises(VoiceError, match=r"\(404\)"):
+    with pytest.raises(VoiceError, match=r"\(404: voice_not_found\)"):
         _ = [c async for c in missing.speak("hi")]
 
 
@@ -365,3 +366,47 @@ def test_voicecheck_reports_each_part_without_secrets(
     assert voicecheck.run() == 1
     out = capsys.readouterr().out
     assert "[FAIL] Vero's voice" in out and "voice ID" in out and standin.KEY not in out
+    # A key pasted with quotes and a space: a 401, and what is wrong with it, never the key.
+    standin_env.setenv("VERO_ELEVENLABS_VOICE_ID", "voice123")
+    pasted = " '" + "not-a-real" + "'"
+    standin_env.setenv("VERO_ELEVENLABS_API_KEY", pasted)
+    assert voicecheck.run() == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] Vero's voice" in out and "quotes around it" in out, out
+    assert "spaces or a line break" in out and "sk_" in out and "not-a-real" not in out
+
+
+def test_elevenlabs_says_why_it_refused_a_key() -> None:
+    import httpx
+
+    from vero.voice import ElevenLabsSTT, ElevenLabsTTS, VoiceError, eleven_error
+
+    def refuse(status: str, message: str = "") -> httpx.MockTransport:
+        detail = {"status": status, "message": message}
+        return httpx.MockTransport(lambda _: httpx.Response(401, json={"detail": detail}))
+
+    async def speak(transport: httpx.MockTransport) -> str:
+        tts = ElevenLabsTTS("https://x", "m", "v", "k", transport=transport)
+        try:
+            async for _ in tts.speak("hi"):
+                pass
+        except VoiceError as exc:
+            return str(exc)
+        return ""
+
+    perm = refuse(
+        "missing_permissions",
+        "The API key you used is missing the permission text_to_speech to execute this.",
+    )
+    said = asyncio.run(speak(perm))
+    assert "401: missing_permissions" in said and "text to speech" in said
+    said = asyncio.run(speak(refuse("detected_unusual_activity", "Free Tier usage disabled")))
+    assert "VPN" in said and "Free Tier" not in said  # ElevenLabs' own words aren't passed on
+
+    stt = ElevenLabsSTT("https://x", "m", "k", transport=refuse("invalid_api_key"))
+    with pytest.raises(VoiceError, match="doesn't know this key"):
+        asyncio.run(stt.transcribe(b"x", "wav", None))
+    # Anything else: only the status code, nothing the service wrote.
+    odd = str(eleven_error(401, b'{"detail": {"status": "<script>", "message": "sk_123"}}'))
+    assert odd == "Speech service error (401)"
+    assert str(eleven_error(500, b"not json")) == "Speech service error (500)"

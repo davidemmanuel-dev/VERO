@@ -49,6 +49,13 @@ async def _delay() -> None:
 
 
 def _unauthorized() -> JSONResponse:
+    if _fail("permissions"):  # a real key without Text to Speech allowed
+        detail = {
+            "status": "missing_permissions",
+            "message": "The API key you used is missing the permission text_to_speech to "
+            "execute this operation.",
+        }
+        return JSONResponse({"detail": detail}, status_code=401)
     return JSONResponse({"detail": {"status": "invalid_api_key"}}, status_code=401)
 
 

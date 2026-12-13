@@ -22,10 +22,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
+import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -195,6 +198,50 @@ def _refused(msg: Any) -> bool:
     return getattr(msg, "stop_reason", None) == "refusal"
 
 
+# A spoken reply starts the Claude CLI for the next turn while the user listens and answers,
+# so the next reply skips the CLI's start-up (about 2 s on Docker Desktop). Unused, it stops.
+SPARE_IDLE_S = 120.0
+MAX_SPARES = 4
+_END = object()
+
+
+class _RuntimeSlot:
+    """The tools of a Claude process started before its turn: the same tools as the turn
+    before, run by whichever turn claims the process (each turn has its own runtime)."""
+
+    def __init__(self, rt: Any) -> None:
+        self.tools = rt.tools
+        self.agent_defs = dict(getattr(rt, "agent_defs", None) or {})
+        self.current: Any = None
+
+    async def execute(self, tool: str, args: dict[str, Any]) -> tuple[str, bool]:
+        if self.current is None:
+            return "No turn is running.", True
+        result: tuple[str, bool] = await self.current.execute(tool, args)
+        return result
+
+    async def authorize(
+        self, tool: str, args: dict[str, Any], tool_use_id: str | None = None
+    ) -> tuple[bool, str]:
+        if self.current is None:
+            return False, "No turn is running."
+        result: tuple[bool, str] = await self.current.authorize(tool, args, tool_use_id)
+        return result
+
+
+class _Spare:
+    def __init__(self, key: str, scope: StorageScope | None, slot: _RuntimeSlot | None) -> None:
+        self.key = key
+        self.scope = scope
+        self.slot = slot
+        self.jobs: asyncio.Queue[tuple[Any, asyncio.Queue[Any]]] = asyncio.Queue(maxsize=1)
+        self.task: asyncio.Task[None] | None = None
+
+    def stop(self) -> None:
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
+
+
 class ClaudeProvider:
     name = "claude"
     supports_documents = True  # PDFs go in as document blocks
@@ -213,6 +260,8 @@ class ClaudeProvider:
         self._cwd = cwd
         self._api_key = api_key
         self._client_factory = client_factory
+        # Claude processes started ahead of a turn (see _Spare), by the options they run.
+        self._spares: dict[str, _Spare] = {}
 
     def models(self) -> list[ModelInfo]:
         return [
@@ -336,6 +385,10 @@ class ClaudeProvider:
             out["agents"] = agents
         return out
 
+    def client_for(self, options: Any) -> Any:
+        """A client for these options, not yet started (`async with` starts the CLI)."""
+        return self._client(options)
+
     def _client(self, options: Any) -> Any:
         if self._client_factory is not None:
             return self._client_factory(options)
@@ -344,13 +397,9 @@ class ClaudeProvider:
         return ClaudeSDKClient(options=options)
 
     # -- streaming chat ------------------------------------------------------------
-    async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
-        prompt = not_a_command(request.user_message)
-        history = None
-        if request.history and not request.resume_session_id:
-            history = render_history_block(request.history)
-            prompt = f"{history}\n\n{request.user_message}"
-        rt = request.runtime
+    def _turn_options(self, request: ChatRequest, rt: Any) -> tuple[Any, str]:
+        """The SDK options for a turn, and a key that is equal exactly when two turns
+        would start the Claude CLI the same way."""
         has_tools = rt is not None and (rt.tools or getattr(rt, "agent_defs", None))
         system_prompt = request.system_prompt or DEFAULT_SYSTEM_PROMPT
         if has_tools:
@@ -368,6 +417,41 @@ class ClaudeProvider:
             thinking=request.thinking,
             effort=request.effort,
         )
+        tools = (
+            sorted((n, t.description, t.input_schema()) for n, t in (rt.tools or {}).items())
+            if has_tools
+            else []
+        )
+        agents = sorted((getattr(rt, "agent_defs", None) or {}).items()) if has_tools else []
+        key = json.dumps(
+            [
+                request.model,
+                system_prompt,
+                request.max_turns,
+                request.max_budget_usd,
+                request.resume_session_id,
+                repr(request.scope),
+                request.thinking,
+                request.effort,
+                tools,
+                agents,
+            ],
+            default=repr,
+            sort_keys=True,
+        )
+        return options, hashlib.sha256(key.encode()).hexdigest()
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[ProviderEvent]:
+        prompt = not_a_command(request.user_message)
+        history = None
+        if request.history and not request.resume_session_id:
+            history = render_history_block(request.history)
+            prompt = f"{history}\n\n{request.user_message}"
+        rt = request.runtime
+        options, key = self._turn_options(request, rt)
+        spare = self._claim(key, request.scope)
+        if spare is not None and spare.slot is not None:
+            spare.slot.current = rt
         # The SDK loop runs in its own task; tool approvals (raised from can_use_tool
         # while that loop waits) and SDK messages share one queue, in arrival order.
         queue: asyncio.Queue[ProviderEvent | None] = asyncio.Queue()
@@ -378,8 +462,12 @@ class ClaudeProvider:
 
         async def pump() -> None:
             try:
-                async for ev in self._run(options, content):
+                async for ev in self._run(options, content, spare):
                     queue.put_nowait(ev)
+                    if isinstance(ev, TurnDone) and request.prewarm and ev.session_id:
+                        # The next turn of this conversation resumes this session: start
+                        # its Claude process now, while the user listens and answers.
+                        self._prestart(replace(request, resume_session_id=ev.session_id))
             except Exception as exc:
                 log.warning("claude stream failed: %s", redact(repr(exc)))
                 queue.put_nowait(TurnError(_exception_text(exc)))
@@ -396,19 +484,99 @@ class ClaudeProvider:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
 
+    # -- Claude processes started ahead of their turn -------------------------------------
+    def _claim(self, key: str, scope: StorageScope | None) -> _Spare | None:
+        """The process started for exactly this turn, if there is one; any other started
+        for this conversation won't be used, so it is stopped."""
+        spare = self._spares.pop(key, None)
+        if spare is not None and spare.task is not None and spare.task.done():
+            spare = None
+        for k, other in list(self._spares.items()):
+            if scope is not None and other.scope == scope:
+                del self._spares[k]
+                other.stop()
+        return spare
+
+    def _prestart(self, request: ChatRequest) -> None:
+        rt = request.runtime
+        slot = _RuntimeSlot(rt) if rt is not None else None
+        options, key = self._turn_options(request, slot)
+        if key in self._spares:
+            return
+        while len(self._spares) >= MAX_SPARES:
+            self._spares.pop(next(iter(self._spares))).stop()
+        spare = _Spare(key, request.scope, slot)
+        self._spares[key] = spare
+        spare.task = asyncio.create_task(self._spare_worker(spare, options))
+
+    async def _spare_worker(self, spare: _Spare, options: Any) -> None:
+        """Start the CLI, wait for the turn it was started for, run it, stop. All in this
+        one task: the SDK's client must be opened and closed by the same task."""
+        job: tuple[Any, asyncio.Queue[Any]] | None = None
+        try:
+            async with self._client(options) as client:
+                try:
+                    job = await asyncio.wait_for(spare.jobs.get(), SPARE_IDLE_S)
+                except TimeoutError:
+                    return
+                prompt, out = job
+                try:
+                    if isinstance(prompt, str):
+                        await client.query(prompt)
+                    else:
+                        await client.query(_one_message(prompt))
+                    async for msg in client.receive_response():
+                        out.put_nowait(msg)
+                except Exception as exc:
+                    out.put_nowait(exc)
+                    raise
+        except Exception as exc:
+            log.warning("claude pre-start failed: %s", redact(repr(exc)))
+            if job is None and not spare.jobs.empty():
+                job = spare.jobs.get_nowait()
+                job[1].put_nowait(exc)
+        finally:
+            if self._spares.get(spare.key) is spare:
+                del self._spares[spare.key]
+            if job is not None:
+                job[1].put_nowait(_END)
+
+    async def _messages(
+        self, options: Any, prompt: str | list[dict[str, Any]], spare: _Spare | None
+    ) -> AsyncGenerator[Any, None]:
+        if spare is None:
+            async with self._client(options) as client:
+                if isinstance(prompt, str):
+                    await client.query(prompt)
+                else:
+                    # Structured content (text + images) goes in as one user message.
+                    await client.query(_one_message(prompt))
+                async for msg in client.receive_response():
+                    yield msg
+            return
+        out: asyncio.Queue[Any] = asyncio.Queue()
+        spare.jobs.put_nowait((prompt, out))
+        finished = False
+        try:
+            while (item := await out.get()) is not _END:
+                if isinstance(item, BaseException):
+                    raise item
+                if type(item).__name__ == "ResultMessage":
+                    finished = True  # the worker closes the CLI by itself
+                yield item
+            finished = True
+        finally:
+            if not finished:
+                spare.stop()  # the turn was stopped: so is its process
+
     async def _run(
-        self, options: Any, prompt: str | list[dict[str, Any]]
+        self, options: Any, prompt: str | list[dict[str, Any]], spare: _Spare | None = None
     ) -> AsyncIterator[ProviderEvent]:
         streamed: list[str] = []
         final_blocks: list[str] = []
         refused = False
-        async with self._client(options) as client:
-            if isinstance(prompt, str):
-                await client.query(prompt)
-            else:
-                # Structured content (text + images) goes in as one user message.
-                await client.query(_one_message(prompt))
-            async for msg in client.receive_response():
+        async with contextlib.aclosing(self._messages(options, prompt, spare)) as messages:
+            async for msg in messages:
                 kind = type(msg).__name__
                 parent = getattr(msg, "parent_tool_use_id", None)
                 if kind == "StreamEvent":
