@@ -35,6 +35,8 @@ function acceptLabel(s: Suggestion): string {
       return "Add to-do";
     case "snooze_todo":
       return "Move to tomorrow";
+    case "close_follow_up":
+      return "Mark done";
     case "open":
       return s.action.panel === "tasks" ? "Open approvals" : "Show goal";
     default:
@@ -214,20 +216,42 @@ function FollowUps({
   const [who, setWho] = useState("");
   const [what, setWhat] = useState("");
   const [days, setDays] = useState(3);
+  const [email, setEmail] = useState("");
+  const [checked, setChecked] = useState<string | null>(null);
   async function add(e: FormEvent) {
     e.preventDefault();
     if (!who.trim() || !what.trim()) return;
-    if (await act(() => api.createFollowUp({ who: who.trim(), what: what.trim(), nudge_after_days: days }))) {
+    const body = { who: who.trim(), what: what.trim(), nudge_after_days: days, email: email.trim() || undefined };
+    if (await act(() => api.createFollowUp(body))) {
       setWho("");
       setWhat("");
+      setEmail("");
     }
   }
+  async function check() {
+    setChecked(null);
+    let res: { replied: number; connected: boolean } | null = null;
+    const ok = await act(async () => {
+      res = await api.checkFollowUpReplies();
+    });
+    const r = res as { replied: number; connected: boolean } | null;
+    if (!ok || !r) return;
+    setChecked(
+      !r.connected
+        ? "Connect Gmail in Settings to notice replies."
+        : r.replied === 0
+          ? "No new replies yet."
+          : `${r.replied === 1 ? "1 reply" : `${r.replied} replies`} found. See Suggestions above.`,
+    );
+  }
   const open = (items ?? []).filter((f) => !f.done);
+  const checkable = open.some((f) => f.email && !f.replied_at);
   return (
     <section aria-label="Waiting on" className="space-y-2">
       <h3 className="text-sm font-semibold text-zinc-200">Waiting on</h3>
       <p className="text-xs text-zinc-500">
         Replies and things you&apos;re owed. If nothing comes, Vero suggests a follow-up; it never contacts anyone.
+        Add their email to notice a reply: Vero only checks that one arrived, it doesn&apos;t read it.
       </p>
       <form onSubmit={add} className="flex flex-wrap items-end gap-2">
         <label className="min-w-28 flex-1 text-xs text-zinc-400">
@@ -241,6 +265,17 @@ function FollowUps({
             onChange={(e) => setWhat(e.target.value)}
             maxLength={300}
             placeholder="the signed contract"
+            className={field}
+          />
+        </label>
+        <label className="min-w-40 flex-1 text-xs text-zinc-400">
+          Their email (optional)
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            maxLength={200}
+            placeholder="ada@example.com"
             className={field}
           />
         </label>
@@ -272,6 +307,9 @@ function FollowUps({
               <span className="min-w-0 flex-1 text-zinc-200">
                 <span className="font-medium text-white">{f.who}</span>: {f.what}
                 <span className="text-xs text-zinc-500"> · {daysSince(f.created_at)} days</span>
+                {f.replied_at && (
+                  <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-300">Replied</span>
+                )}
               </span>
               <button type="button" disabled={busy} onClick={() => void act(() => api.editFollowUp(f.id, { done: true }))} className={chip}>
                 Got it
@@ -282,6 +320,20 @@ function FollowUps({
             </li>
           ))}
         </ul>
+      )}
+      {(checkable || checked) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {checkable && (
+            <button type="button" disabled={busy} onClick={() => void check()} className={chip}>
+              Check for replies
+            </button>
+          )}
+          {checked && (
+            <p role="status" className="text-xs text-zinc-400">
+              {checked}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );

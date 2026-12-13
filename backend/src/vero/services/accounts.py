@@ -252,6 +252,8 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             {
                 "who": f.who,
                 "what": f.what,
+                "email": f.email,
+                "replied_at": _iso(f.replied_at),
                 "done": f.done,
                 "created_at": _iso(f.created_at),
                 "done_at": _iso(f.done_at),

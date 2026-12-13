@@ -152,6 +152,13 @@ Report vulnerabilities privately to the repository owner; do not open public iss
     included only when the check-in runs on the local model, and at most 3 notes per event.
   - **Follow-ups** ("waiting on") are per user and exported; the nudge is only a suggested
     to-do. Vero never messages the other person.
+  - **Noticing replies:** a follow-up may carry the person's email address (strictly
+    validated, since it goes into a Gmail search). The morning check-in, or "Check for
+    replies" (at most every 30 seconds), asks Gmail only whether any message *from* that
+    address arrived since: one list request with `maxResults=1` per follow-up, no message is
+    opened, so nothing they wrote reaches a model. A reply becomes a suggestion to mark the
+    follow-up done; Vero never closes it, or answers, on its own. Without Gmail connected,
+    nothing is asked. *Tests:* `tests/test_follow_up_replies.py` (2).
   - The **news briefing** is an ordinary scheduled task with only `web_search` and
     `web_fetch` (reads): a scheduled run still can't send or change anything without
     approval, and the injection rules apply to what it reads. A cloud model writes it, which

@@ -79,9 +79,13 @@ test("today: waiting on someone, and the news briefing needs web search", async 
   await waiting.getByLabel("Who").fill(`Ada ${stamp}`);
   await waiting.getByLabel("For what").fill("the signed contract");
   await waiting.getByLabel("Nudge after").selectOption("5");
+  await waiting.getByLabel("Their email (optional)").fill("ada@example.com");
   await waiting.getByRole("button", { name: "Add" }).click();
   const item = waiting.getByRole("listitem", { name: `Ada ${stamp}: the signed contract` });
   await expect(item).toContainText("0 days");
+  // With an address, replies can be checked; without Gmail connected, it says so.
+  await waiting.getByRole("button", { name: "Check for replies" }).click();
+  await expect(waiting.getByRole("status")).toHaveText("Connect Gmail in Settings to notice replies.");
   await item.getByRole("button", { name: "Got it" }).click();
   await expect(item).toHaveCount(0);
 

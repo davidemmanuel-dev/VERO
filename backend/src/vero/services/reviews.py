@@ -390,7 +390,10 @@ def gather_morning(
     lines.append(f"Waiting on other people: {len(waiting)}")
     for f in waiting[:LIST_MAX]:
         since = _aware(f.created_at) or now
-        lines.append(f"- {_clean(f.who, 60)}: {_clean(f.what)} ({(now - since).days} days)")
+        replied = " (they have emailed you since)" if f.replied_at is not None else ""
+        lines.append(
+            f"- {_clean(f.who, 60)}: {_clean(f.what)} ({(now - since).days} days){replied}"
+        )
     sug_svc.refresh(db, user_id, now)
     sugs = sug_svc.list_new(db, user_id, include_sensitive=include_private)
     lines.append(f"Suggestions in the inbox: {len(sugs)}")

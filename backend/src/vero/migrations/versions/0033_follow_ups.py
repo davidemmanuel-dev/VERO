@@ -30,6 +30,8 @@ def upgrade() -> None:
         sa.Column("who", sa.String(120), nullable=False),
         sa.Column("what", sa.String(300), nullable=False),
         sa.Column("nudge_after_days", sa.Integer(), nullable=False, server_default="3"),
+        sa.Column("email", sa.String(200), nullable=True),
+        sa.Column("replied_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("done", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("done_at", sa.DateTime(timezone=True), nullable=True),

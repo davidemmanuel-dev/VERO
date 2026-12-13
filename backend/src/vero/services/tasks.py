@@ -362,7 +362,16 @@ class TaskRunner:
             morning = peek is not None and peek.review == "morning"
             uid, tz = (peek.user_id, peek.timezone) if peek is not None else ("", "UTC")
         if morning:  # today's events, read before the run (read-only; None if not connected)
+            from vero.services.followups import check_replies
             from vero.services.reviews import calendar_today
+
+            # Has anyone you're waiting on emailed since? (counted, never opened)
+            await check_replies(
+                self.db,
+                self.settings,
+                uid,
+                transport=self.chat.tool_context_overrides.get("google_transport"),
+            )
 
             calendar = await calendar_today(
                 self.db,

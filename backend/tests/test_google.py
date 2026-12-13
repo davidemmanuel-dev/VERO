@@ -85,6 +85,9 @@ class FakeGoogle:
             return httpx.Response(401)
         path = req.url.path
         if path.endswith("/messages") and req.method == "GET":
+            sender = req.url.params.get("q", "").partition("from:")[2].split(" ")[0]
+            if sender and self.senders is not None and sender not in self.senders:
+                return httpx.Response(200, json={"resultSizeEstimate": 0})
             return httpx.Response(200, json={"messages": [{"id": "msg000001"}]})
         if path.endswith("/messages/msg000001"):
             body = base64.urlsafe_b64encode(INJECTED.encode()).decode()
@@ -110,6 +113,7 @@ class FakeGoogle:
         return httpx.Response(404)
 
     granted = ""
+    senders: set[str] | None = None  # who has emailed (None: everyone)
     calendar: list[dict[str, Any]] = [{
         "summary": "Dentist", "start": {"dateTime": "2026-12-09T10:00:00Z"},
         "end": {"dateTime": "2026-12-09T11:00:00Z"},

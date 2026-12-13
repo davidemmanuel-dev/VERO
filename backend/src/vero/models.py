@@ -297,6 +297,10 @@ class FollowUp(Base):
     what: Mapped[str] = mapped_column(String(300))
     # Suggest a nudge after this many quiet days.
     nudge_after_days: Mapped[int] = mapped_column(Integer, default=3)
+    # Optional: their email address, so Vero can notice a reply (it checks only that an
+    # email from them arrived; it never reads it).
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
