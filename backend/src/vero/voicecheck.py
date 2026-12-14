@@ -18,7 +18,7 @@ import wave
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass, replace
-from typing import cast
+from typing import Any, cast
 
 from vero.config import Settings
 from vero.providers.base import ChatRequest, ProviderEvent, TextDelta, TurnDone, TurnError
@@ -29,6 +29,8 @@ from vero.services.spoken import spoken_block
 from vero.voice import LIVE_RATE, ElevenLabsTTS, VoiceError, build_voice
 
 PHRASE = "Hey Vero, what's on my plate today?"
+FIRST_WORDS = "Hey Vero, how you doing? What should I focus on today?"
+CALL_PAUSE = 3.0  # seconds between two turns of a call: Claude starts meanwhile
 CHUNK = LIVE_RATE * 2 // 10  # 100 ms of 16-bit audio
 
 
@@ -159,26 +161,18 @@ async def _listening(settings: Settings, pcm: bytes | None, out: list[Check]) ->
         out.append(Check("Live words", False, _explain(why)))
 
 
-async def _reply(settings: Settings, model_id: str, name: str, out: list[Check]) -> None:
-    registry = build_registry(settings)
-    try:
-        provider, local = registry.resolve(model_id)
-    except Exception:
-        out.append(Check("Vero's answer", False, f"unknown model {model_id}"))
-        return
-    req = ChatRequest(
-        model=local,
-        system_prompt=DEFAULT_SYSTEM_PROMPT,
-        history=[],
-        user_message=spoken_block(name) + "Hey Vero, how you doing? What should I focus on today?",
-        max_turns=1,
-        thinking={"type": "disabled"},
-        effort="low",
-    )
+@dataclass
+class _Turn:
+    first: float = 0.0
+    total: float = 0.0
+    text: str = ""
+    failed: str = ""
+    session_id: str | None = None
+
+
+async def _turn(provider: Any, req: ChatRequest) -> _Turn:
+    t = _Turn()
     t0 = time.monotonic()
-    first = done = 0.0
-    text = ""
-    failed = ""
     try:
         # Read to the end, past TurnDone: stopping early cancels the provider while its
         # CLI process is still closing ("Event loop is closed" at exit).
@@ -187,18 +181,43 @@ async def _reply(settings: Settings, model_id: str, name: str, out: list[Check])
         ) as events:
             async for ev in events:
                 if isinstance(ev, TextDelta):
-                    first = first or time.monotonic() - t0
-                    text += ev.text
-                elif isinstance(ev, TurnError) and not failed:
-                    failed = redact(ev.message)[:200]
+                    t.first = t.first or time.monotonic() - t0
+                    t.text += ev.text
+                elif isinstance(ev, TurnError) and not t.failed:
+                    t.failed = redact(ev.message)[:200]
                 elif isinstance(ev, TurnDone):
-                    done = time.monotonic() - t0
+                    t.total = time.monotonic() - t0
+                    t.session_id = ev.session_id
     except Exception as exc:
-        failed = failed or redact(str(exc))[:200]
-    if failed:
-        out.append(Check("Vero's answer", False, failed))
+        t.failed = t.failed or redact(str(exc))[:200]
+    t.total = t.total or time.monotonic() - t0
+    return t
+
+
+def _request(local: str, name: str, words: str) -> ChatRequest:
+    return ChatRequest(
+        model=local,
+        system_prompt=DEFAULT_SYSTEM_PROMPT,
+        history=[],
+        user_message=spoken_block(name) + words,
+        max_turns=1,
+        thinking={"type": "disabled"},
+        effort="low",
+    )
+
+
+async def _reply(settings: Settings, model_id: str, name: str, out: list[Check]) -> None:
+    registry = build_registry(settings)
+    try:
+        provider, local = registry.resolve(model_id)
+    except Exception:
+        out.append(Check("Vero's answer", False, f"unknown model {model_id}"))
         return
-    total = done or time.monotonic() - t0
+    t = await _turn(provider, _request(local, name, FIRST_WORDS))
+    if t.failed:
+        out.append(Check("Vero's answer", False, t.failed))
+        return
+    text = t.text
     sentences = len(re.findall(r"[.!?](\s|$)", text.strip())) or 1
     plain = not re.search(r"(^|\n)\s*([-*#>]|\d+\.)\s|\*\*|`|\[.+\]\(", text)
     ok = bool(text.strip()) and plain and sentences <= 4
@@ -206,7 +225,38 @@ async def _reply(settings: Settings, model_id: str, name: str, out: list[Check])
         Check(
             "Vero's answer",
             ok,
-            f"{model_id}: first words {_ms(first)}, done {_ms(total)}\n      “{text.strip()}”",
+            f"{model_id}: first words {_ms(t.first)}, done {_ms(t.total)}\n      “{text.strip()}”",
+        )
+    )
+
+
+async def _call(settings: Settings, model_id: str, name: str, out: list[Check]) -> None:
+    """Two spoken turns, as in a call: after the first, Vero starts Claude for the next
+    one while you answer, so the second skips Claude's start-up. Claude only."""
+    registry = build_registry(settings)
+    try:
+        provider, local = registry.resolve(model_id)
+    except Exception:
+        return
+    if not isinstance(provider, ClaudeProvider):
+        return
+    first = await _turn(provider, replace(_request(local, name, FIRST_WORDS), prewarm=True))
+    if first.failed or not first.session_id:
+        return
+    await asyncio.sleep(CALL_PAUSE)  # you, answering
+    ready = bool(provider._spares)
+    nxt = _request(local, name, "Cool. And after that, anything else?")
+    second = await _turn(provider, replace(nxt, resume_session_id=first.session_id))
+    if second.failed:
+        out.append(Check("Next reply in a call", False, second.failed))
+        return
+    how = "Claude was already running" if ready and not provider._spares else "Claude started fresh"
+    out.append(
+        Check(
+            "Next reply in a call",
+            bool(second.text.strip()),
+            f"{model_id}: first words {_ms(second.first)} ({how}; the call's first reply "
+            f"{_ms(first.first)})",
         )
     )
 
@@ -315,6 +365,7 @@ def run(model: str | None = None, name: str = "Jordan") -> int:
         await _startup(settings, model or settings.default_model, out)
         for model_id in _models_to_try(settings, model):
             await _reply(settings, model_id, name, out)
+        await _call(settings, model or settings.default_model, name, out)
 
     asyncio.run(go())
     print("Vero voice check\n")
