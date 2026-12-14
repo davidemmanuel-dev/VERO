@@ -469,12 +469,36 @@ export class Speaker {
   }
 }
 
-/** An on-device voice in the page's language, or none (then Vero doesn't speak). Some
- * browsers' default voices are cloud voices that send the text to the vendor; those are
- * never used. */
+/** Where this device's chosen voice is kept: voices differ from device to device. */
+export const DEVICE_VOICE_KEY = "vero.deviceVoice";
+
+/** The on-device voices, those in the page's language first. Some browsers also offer
+ * cloud voices that send the text to the vendor; those are never listed or used. */
+export function deviceVoices(): SpeechSynthesisVoice[] {
+  if (typeof speechSynthesis === "undefined") return [];
+  const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
+  const mine = (v: SpeechSynthesisVoice) => (v.lang.toLowerCase().startsWith(lang) ? 0 : 1);
+  return speechSynthesis
+    .getVoices()
+    .filter((v) => v.localService)
+    .sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
+}
+
+export function chosenDeviceVoice(): string | null {
+  try {
+    return localStorage.getItem(DEVICE_VOICE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** The voice picked in Settings (if it's still on this device), else an on-device voice
+ * in the page's language, or none (then Vero doesn't speak). */
 export function localVoice(): SpeechSynthesisVoice | null {
-  if (typeof speechSynthesis === "undefined") return null;
-  const local = speechSynthesis.getVoices().filter((v) => v.localService);
+  const local = deviceVoices();
+  const chosen = chosenDeviceVoice();
+  const picked = chosen ? local.find((v) => v.voiceURI === chosen) : undefined;
+  if (picked) return picked;
   const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
   return local.find((v) => v.default && v.lang.toLowerCase().startsWith(lang)) ?? local.find((v) => v.lang.toLowerCase().startsWith(lang)) ?? null;
 }

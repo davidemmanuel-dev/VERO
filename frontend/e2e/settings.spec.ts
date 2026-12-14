@@ -160,3 +160,52 @@ test("settings: words Vero mishears are kept and removed", async ({ page }) => {
   await words.getByRole("button", { name: `Remove a daisy ${stamp}` }).click();
   await expect(words.getByRole("listitem").filter({ hasText: `a daisy ${stamp}` })).toHaveCount(0);
 });
+
+test("settings: pick which of this device's voices reads aloud; cloud voices aren't offered", async ({ page }) => {
+  await page.addInitScript(() => {
+    type FakeVoice = { name: string; lang: string; voiceURI: string; localService: boolean; default: boolean };
+    const voices: FakeVoice[] = [
+      { name: "Device Zira", lang: "en-US", voiceURI: "zira", localService: true, default: true },
+      { name: "Device Hazel", lang: "en-GB", voiceURI: "hazel", localService: true, default: false },
+      { name: "Online Natural", lang: "en-US", voiceURI: "cloud", localService: false, default: false },
+    ];
+    const spoken: string[] = [];
+    (window as unknown as { __spoken: string[] }).__spoken = spoken;
+    class Utterance {
+      text: string;
+      voice: FakeVoice | null = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onboundary: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    const synth = Object.assign(new EventTarget(), {
+      getVoices: () => voices,
+      speak: (u: Utterance) => {
+        spoken.push(u.voice?.name ?? "none");
+        setTimeout(() => u.onend?.(), 10);
+      },
+      cancel: () => undefined,
+    });
+    Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: Utterance, configurable: true });
+  });
+  await signIn(page, "owner");
+  let settings = await openSettings(page);
+  const box = settings.getByRole("group", { name: "Voice on this device" });
+  const select = box.getByRole("combobox", { name: "Voice on this device" });
+  await expect(select.locator("option")).toHaveText(["Automatic (system default)", "Device Hazel (en-GB)", "Device Zira (en-US)"]);
+
+  await select.selectOption({ label: "Device Hazel (en-GB)" });
+  await box.getByRole("button", { name: "Test" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).toEqual(["Device Hazel"]);
+
+  // Kept on this device.
+  await page.reload();
+  settings = await openSettings(page);
+  await expect(settings.getByRole("combobox", { name: "Voice on this device" })).toHaveValue("hazel");
+  await settings.getByRole("combobox", { name: "Voice on this device" }).selectOption({ label: "Automatic (system default)" });
+  expect(await page.evaluate(() => localStorage.getItem("vero.deviceVoice"))).toBeNull();
+});
