@@ -1,4 +1,5 @@
-"""A small Telegram Bot API client: send messages, answer button presses, set the webhook.
+"""A small Telegram Bot API client: send messages, answer button presses, fetch updates
+(polling) or set the webhook.
 
 - Messages are sent as plain text (no Markdown/HTML parsing), so nothing in a reply can
   become formatting or a hidden link.
@@ -40,10 +41,10 @@ class TelegramBot:
         self._base = f"{API}/bot{token}"
         self.transport = transport
 
-    async def call(self, method: str, payload: dict[str, Any]) -> Any:
+    async def call(self, method: str, payload: dict[str, Any], http_timeout: float = 20) -> Any:
         try:
             async with httpx.AsyncClient(
-                transport=self.transport, timeout=20, trust_env=False
+                transport=self.transport, timeout=http_timeout, trust_env=False
             ) as http:
                 r = await http.post(f"{self._base}/{method}", json=payload)
         except httpx.HTTPError as exc:
@@ -97,3 +98,16 @@ class TelegramBot:
                 "drop_pending_updates": True,
             },
         )
+
+    async def delete_webhook(self) -> None:
+        await self.call("deleteWebhook", {"drop_pending_updates": False})
+
+    async def get_updates(self, offset: int | None, wait: int) -> Any:
+        """New updates, waiting up to `wait` seconds for one (long polling)."""
+        payload: dict[str, Any] = {
+            "timeout": wait,
+            "allowed_updates": ["message", "callback_query"],
+        }
+        if offset is not None:
+            payload["offset"] = offset
+        return await self.call("getUpdates", payload, http_timeout=wait + 15)

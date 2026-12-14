@@ -38,5 +38,57 @@ services:
     mem_limit: 512m
     restart: unless-stopped
 
+  # -- Optional extras: turn on with COMPOSE_PROFILES in .env (scripts/setup-extras.ps1 does it).
+  # Neither publishes a port: only Vero's api container can reach them.
+
+  # Private web search (profile "search"): your own SearXNG.
+  searxng:
+    profiles: ["search"]
+    image: searxng/searxng@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+    # A fresh secret at every start: nothing secret is stored, and only Vero calls it.
+    entrypoint: ["sh", "-c", "export SEARXNG_SECRET=\"$$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9)\"; exec /usr/local/searxng/entrypoint.sh"]
+    environment:
+      GRANIAN_HOST: 0.0.0.0     # IPv4: Docker Desktop networks may have no IPv6
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    expose: ["8080"]
+    read_only: true
+    tmpfs: ["/var/cache/searxng", "/tmp"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID]   # it drops from root to its own user at start
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Local AI (profile "local-ai"): Ollama, for Private chats, sensitive memories and
+  # document search. Models are kept in the ollama-models volume.
+  ollama:
+    profiles: ["local-ai"]
+    image: ollama/ollama@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    volumes:
+      - ollama-models:/root/.ollama
+    expose: ["11434"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: ${VERO_LOCAL_AI_MEMORY:-6g}
+    restart: unless-stopped
+
+  # Downloads the local models once (again only if they are missing), then exits.
+  ollama-models:
+    profiles: ["local-ai"]
+    image: ollama/ollama@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      CHAT_MODEL: ${VERO_LOCAL_CHAT_MODEL:-llama3.2:3b}
+      EMBED_MODEL: ${VERO_LOCAL_EMBED_MODEL:-nomic-embed-text}
+    entrypoint: ["sh", "-c", "until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull \"$$CHAT_MODEL\" && ollama pull \"$$EMBED_MODEL\""]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
 volumes:
   vero-data:
+  ollama-models:

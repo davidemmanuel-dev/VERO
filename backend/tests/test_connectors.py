@@ -42,6 +42,7 @@ def settings(settings: Settings) -> Settings:
             "google_client_id": "client-123",
             "google_client_secret": SecretStr("shh-secret"),
             "telegram_bot_token": SecretStr(TG_TOKEN),
+            "telegram_mode": "webhook",
             "telegram_webhook_secret": SecretStr(TG_SECRET),
             "telegram_bot_username": "vero_test_bot",
             "connection_max_days": 30,
