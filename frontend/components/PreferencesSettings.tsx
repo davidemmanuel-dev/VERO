@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type PrefItem, type ShareLink } from "@/lib/api";
 import { comboOf, showCombo, SOURCE_LABEL, usePrefs } from "@/lib/prefs";
+import { DeviceVoice } from "./DeviceVoice";
 import { VoiceWords } from "./VoiceWords";
 
 
@@ -236,6 +237,7 @@ export function Preferences() {
                 </div>
               </div>
             ))}
+          {g === "Voice" && <DeviceVoice />}
           {g === "Voice" && <VoiceWords />}
         </div>
       ))}
