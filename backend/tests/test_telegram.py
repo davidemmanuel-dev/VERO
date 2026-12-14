@@ -31,6 +31,7 @@ def settings(settings: Settings) -> Settings:
     return settings.model_copy(
         update={
             "telegram_bot_token": SecretStr(TOKEN),
+            "telegram_mode": "webhook",
             "telegram_webhook_secret": SecretStr(SECRET),
             "telegram_bot_username": "vero_test_bot",
             "default_model": "fake:tools",  # so a Telegram message can call tools
@@ -164,7 +165,7 @@ def test_pairing_code_is_one_use_hashed_and_expires(
     app: FastAPI, owner: TestClient, tg: FakeTelegram
 ) -> None:
     assert owner.get("/api/telegram").json() == {
-        "available": True, "bot_username": "vero_test_bot", "paired": False,
+        "available": True, "mode": "webhook", "bot_username": "vero_test_bot", "paired": False,
         "username": None, "paired_at": None,
     }  # fmt: skip
     r = owner.post("/api/telegram/pair").json()
@@ -336,3 +337,64 @@ async def test_the_bot_token_never_shows_in_errors_or_logs() -> None:
 def test_long_replies_are_split() -> None:
     parts = chunks(("line\n" * 2000).strip())
     assert len(parts) == 3 and all(len(p) <= 4000 for p in parts)
+
+
+# -- polling (the default: nothing exposed to the internet) -----------------------------------
+def test_polling_fetches_updates_without_a_webhook(
+    app: FastAPI, owner: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from vero.services import telegram as svc
+
+    polling = settings.model_copy(
+        update={"telegram_mode": "polling", "telegram_webhook_secret": None}
+    )
+    assert svc.configured(polling) and svc.polling(polling)
+    assert not svc.polling(settings)  # webhook mode
+    assert not svc.configured(polling.model_copy(update={"telegram_bot_token": None}))
+
+    app.state.settings = polling
+    service = app.state.telegram
+    service.settings = polling
+    service.inline = True
+    code = owner.post("/api/telegram/pair").json()["code"]
+    batches: list[list[dict[str, Any]]] = [
+        [{"update_id": 40, "message": {"message_id": 1, "text": f"/start {code}",
+          "from": {"id": 111, "username": "pat"}, "chat": {"id": 111, "type": "private"}}}],
+    ]  # fmt: skip
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        method = req.url.path.rsplit("/", 1)[1]
+        body = json.loads(req.content)
+        calls.append((method, body))
+        if method == "getUpdates":
+            if len([m for m, _ in calls if m == "getUpdates"]) == 2:
+                return httpx.Response(502, json={"ok": False, "description": "Bad Gateway"})
+            if not batches:
+                raise asyncio.CancelledError  # ends the loop, as shutdown does
+            return httpx.Response(200, json={"ok": True, "result": batches.pop(0)})
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    service.transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(svc, "POLL_BACKOFF", (0.01, 0.01))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(asyncio.wait_for(service.poll_loop(), 10))
+
+    assert calls[0][0] == "deleteWebhook"
+    polls = [b for m, b in calls if m == "getUpdates"]
+    assert len(polls) == 3  # the batch, a failure (retried), the retry
+    assert polls[0]["timeout"] == svc.POLL_WAIT and "offset" not in polls[0]
+    assert polls[0]["allowed_updates"] == ["message", "callback_query"]
+    assert polls[-1]["offset"] == 41  # the next update after the one handled
+    assert any(m == "sendMessage" and "Paired with Vero" in b["text"] for m, b in calls)
+    assert owner.get("/api/telegram").json() | {"paired_at": None} == {
+        "available": True, "mode": "polling", "bot_username": "vero_test_bot",
+        "paired": True, "username": "pat", "paired_at": None,
+    }  # fmt: skip
+
+    # The webhook is closed in polling mode, even with the right secret, and there's
+    # nothing to set up.
+    assert _post(app, {"message": {}}, secret=SECRET).status_code == 401
+    assert owner.post("/api/telegram/setup").status_code == 400

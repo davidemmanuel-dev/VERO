@@ -54,8 +54,8 @@ export function TelegramAccount({ isOwner }: { isOwner: boolean }) {
       )}
       {!info.available ? (
         <p className="text-zinc-500">
-          Telegram isn&apos;t set up on this server. The operator adds a bot (VERO_TELEGRAM_BOT_TOKEN and
-          VERO_TELEGRAM_WEBHOOK_SECRET) to turn it on.
+          Telegram isn&apos;t set up on this server. The operator adds a bot token (VERO_TELEGRAM_BOT_TOKEN in .env) to
+          turn it on.
         </p>
       ) : info.paired ? (
         <>
@@ -129,7 +129,7 @@ export function TelegramAccount({ isOwner }: { isOwner: boolean }) {
           )}
         </>
       )}
-      {info.available && isOwner && (
+      {info.available && isOwner && info.mode === "webhook" && (
         <button
           type="button"
           className={btn}

@@ -251,8 +251,12 @@ class Settings(BaseSettings):
     backup_dir: Path | None = None
     backup_interval_hours: int = Field(default=24, ge=0, le=24 * 30)
     backup_keep: int = Field(default=7, ge=1, le=365)
-    # Telegram bot (chat with Vero from Telegram). Off unless both are set; the secret
-    # (32+ letters, digits, _ or -) is what Telegram sends back on every webhook call.
+    # Telegram bot (chat with Vero from Telegram). Off without a token.
+    # - "polling" (default): Vero asks Telegram for new messages; nothing is exposed to the
+    #   internet, so it works on a home PC.
+    # - "webhook": Telegram calls Vero over https (VERO_PUBLIC_ORIGIN); needs the secret
+    #   (32+ letters, digits, _ or -), which Telegram sends back on every call.
+    telegram_mode: Literal["polling", "webhook"] = "polling"
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None
     telegram_bot_username: str | None = None

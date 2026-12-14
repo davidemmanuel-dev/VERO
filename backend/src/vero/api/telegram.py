@@ -39,6 +39,7 @@ def status(
     link = svc.get_link(db, user.id)
     return {
         "available": svc.configured(settings),
+        "mode": settings.telegram_mode,
         "bot_username": settings.telegram_bot_username,
         "paired": link is not None,
         "username": link.username if link else None,
@@ -80,6 +81,8 @@ async def setup(
     if user.role != "owner":
         raise HTTPException(403, "Only the owner can set up the Telegram bot.")
     settings = request.app.state.settings
+    if settings.telegram_mode == "polling":
+        raise HTTPException(400, "Not needed: Vero fetches Telegram messages itself (polling).")
     if not svc.configured(settings) or settings.telegram_webhook_secret is None:
         raise HTTPException(400, "Telegram isn't set up on this server.")
     if not settings.public_origin.startswith("https://"):

@@ -1,6 +1,8 @@
 """Chat with Vero from Telegram.
 
 Security:
+- Polling (the default): Vero asks Telegram for new messages (getUpdates), so nothing on this
+  server is reachable from the internet; the webhook endpoint answers 404 in this mode.
 - Webhook calls must carry the secret Telegram was given (X-Telegram-Bot-Api-Secret-Token),
   compared in constant time; anything else is refused before the body is read.
 - Pairing: the signed-in user asks for a one-time code (8 characters, 10 minutes, stored as a
@@ -70,14 +72,22 @@ BAD_CODE = "That code isn't valid. Get a new one in Vero: Settings → Connected
 WEB_ONLY = "Confirm or deny this in the Vero web app (Scheduled tasks → Waiting for approval)."
 
 
+POLL_WAIT = 50  # seconds Telegram holds a getUpdates call open
+POLL_BACKOFF = (5.0, 60.0)  # first and longest pause after a failed poll
+
+
 def configured(settings: Settings) -> bool:
-    token, secret = settings.telegram_bot_token, settings.telegram_webhook_secret
-    return bool(
-        token
-        and token.get_secret_value()
-        and secret
-        and SECRET_SHAPE.match(secret.get_secret_value())
-    )
+    token = settings.telegram_bot_token
+    if not (token and token.get_secret_value()):
+        return False
+    if settings.telegram_mode == "polling":
+        return True
+    secret = settings.telegram_webhook_secret
+    return bool(secret and SECRET_SHAPE.match(secret.get_secret_value()))
+
+
+def polling(settings: Settings) -> bool:
+    return configured(settings) and settings.telegram_mode == "polling"
 
 
 def _hash(code: str) -> str:
@@ -145,7 +155,9 @@ class TelegramService:
 
     def verify(self, header: str | None) -> bool:
         secret = self.settings.telegram_webhook_secret
-        if not self.available or secret is None or not header:
+        if not self.available or self.settings.telegram_mode != "webhook":
+            return False
+        if secret is None or not header:
             return False
         return hmac.compare_digest(header.encode(), secret.get_secret_value().encode())
 
@@ -164,6 +176,36 @@ class TelegramService:
         self._jobs.add(job)
         job.add_done_callback(self._jobs.discard)
         return True
+
+    async def poll_loop(self) -> None:
+        """Polling mode: fetch updates from Telegram until cancelled. Each update is handled
+        as a webhook call would be; the offset tells Telegram which ones are done."""
+        bot = self.bot()
+        pause = POLL_BACKOFF[0]
+        offset: int | None = None
+        cleared = False
+        while True:
+            try:
+                if not cleared:  # a webhook left from before would make getUpdates fail
+                    await bot.delete_webhook()
+                    cleared = True
+                updates = await bot.get_updates(offset, POLL_WAIT)
+                pause = POLL_BACKOFF[0]
+            except Exception as exc:  # never stop polling for good; cancelling still works
+                if isinstance(exc, TelegramError):
+                    log.warning("telegram poll: %s (retrying in %.0fs)", exc, pause)
+                else:
+                    log.exception("telegram poll failed (retrying in %.0fs)", pause)
+                await asyncio.sleep(pause)
+                pause = min(pause * 2, POLL_BACKOFF[1])
+                continue
+            for update in updates if isinstance(updates, list) else []:
+                if not isinstance(update, dict):
+                    continue
+                uid = update.get("update_id")
+                if isinstance(uid, int):
+                    offset = max(offset or 0, uid + 1)
+                await self.accept(update)
 
     async def wait_idle(self) -> None:
         while self._jobs:

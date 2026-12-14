@@ -148,6 +148,9 @@ vero/
 
 ## Configuration
 
+To turn on private web search, local AI, Gmail/Calendar and Telegram in one go, see
+[docs/extras.md](docs/extras.md) (on Windows, `scripts\setup-extras.ps1` writes the `.env` lines).
+
 All settings are environment variables (see [.env.example](.env.example)):
 
 | Variable | Default | Purpose |
@@ -202,7 +205,9 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_ENABLE_SCHEDULER` | `true` | Run scheduled tasks, reviews and watchers in the API process |
 | `VERO_GOOGLE_CLIENT_ID` / `VERO_GOOGLE_CLIENT_SECRET` | – | Your Google OAuth client, for Gmail and Calendar (see below). Off when unset |
 | `VERO_OBSIDIAN_VAULTS` | – | Obsidian vaults on this server the owner may sync: `name=/path/to/vault,other=/path`. Only the owner sees them |
-| `VERO_TELEGRAM_BOT_TOKEN` / `VERO_TELEGRAM_WEBHOOK_SECRET` | – | Your Telegram bot (from @BotFather) and a random secret of 32+ letters, digits, `_` or `-` that Telegram sends with every update. Off unless both are set |
+| `VERO_TELEGRAM_BOT_TOKEN` | – | Your Telegram bot (from @BotFather). Off unless set |
+| `VERO_TELEGRAM_MODE` | `polling` | `polling`: Vero fetches new messages from Telegram, so nothing is exposed to the internet. `webhook`: Telegram calls Vero over https (needs the secret below) |
+| `VERO_TELEGRAM_WEBHOOK_SECRET` | – | Webhook mode only: a random secret of 32+ letters, digits, `_` or `-` that Telegram sends with every update |
 | `VERO_TELEGRAM_BOT_USERNAME` | – | The bot's username, for the "Open in Telegram" pairing link |
 | `VERO_VOICE_STT` | `off` | Speech to text: `openai` (any OpenAI-compatible `/audio/transcriptions`), `elevenlabs` (Scribe) or `off`. The mic button appears only when this is set |
 | `VERO_VOICE_STT_URL` / `VERO_VOICE_STT_MODEL` / `VERO_VOICE_STT_API_KEY` | OpenAI / `whisper-1` / – | e.g. `http://localhost:8000/v1` and `Systran/faster-whisper-small` for a local Speaches server |
@@ -390,13 +395,17 @@ boxes the person ticks are asked for.
 ### Telegram
 
 1. Create a bot with @BotFather and copy its token.
-2. Make a secret: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
-3. Put them in `.env` as `VERO_TELEGRAM_BOT_TOKEN` and `VERO_TELEGRAM_WEBHOOK_SECRET` (and the
-   bot's name as `VERO_TELEGRAM_BOT_USERNAME`), and restart. The server must be reachable over
-   https at `VERO_PUBLIC_ORIGIN`.
-4. As the owner, open **Settings → Connected accounts → Telegram** and click **Connect the bot
-   to this server** (this registers the webhook with the secret).
-5. Each person clicks **Pair Telegram** and sends the one-time code to the bot.
+2. Put it in `.env` as `VERO_TELEGRAM_BOT_TOKEN` (and the bot's name as
+   `VERO_TELEGRAM_BOT_USERNAME`), and restart.
+3. Each person clicks **Pair Telegram** in **Settings → Connected accounts** and sends the
+   one-time code to the bot.
+
+By default Vero *polls*: it asks Telegram for new messages, so it works on a home PC with
+nothing reachable from the internet. To use a webhook instead (a server on https at
+`VERO_PUBLIC_ORIGIN`), set `VERO_TELEGRAM_MODE=webhook` and a secret
+(`python -c "import secrets; print(secrets.token_urlsafe(32))"`) as
+`VERO_TELEGRAM_WEBHOOK_SECRET`, restart, and as the owner click **Connect the bot to this
+server** in Settings.
 
 In Telegram, `/new` starts a new chat and `/help` explains. Each Telegram chat is also a
 normal chat in the web app.

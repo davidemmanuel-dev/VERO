@@ -233,6 +233,7 @@ export type Integrations = {
 };
 export type TelegramStatus = {
   available: boolean;
+  mode: "polling" | "webhook";
   bot_username: string | null;
   paired: boolean;
   username: string | null;

@@ -1,0 +1,24 @@
+# SearXNG for Vero: a private search engine only the api container can reach (no port is
+# published). Vero asks it for JSON results; searches go from here to the engines below,
+# never with your name or account.
+use_default_settings: true
+
+general:
+  instance_name: "Vero search"
+  enable_metrics: false
+
+search:
+  safe_search: 0
+  formats: [html, json]
+
+server:
+  # The real secret comes from SEARXNG_SECRET, made fresh at each start (docker-compose.yml).
+  secret_key: "set-by-environment"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: "GET"
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0

@@ -123,6 +123,7 @@ export default defineConfig({
         // A test-only "Hey Vero" model that always scores high: the fake microphone wakes it.
         VERO_VOICE_WAKE_MODEL: path.join(__dirname, "e2e", "fixtures", "wake-always.onnx"),
         // A dummy bot: pairing codes work; nothing here calls Telegram.
+        VERO_TELEGRAM_MODE: "webhook",
         VERO_TELEGRAM_BOT_TOKEN: "123456789:e2e_dummy_token_not_real_000000000",
         VERO_TELEGRAM_WEBHOOK_SECRET: "e2e_webhook_secret_0123456789abcdef",
         VERO_TELEGRAM_BOT_USERNAME: "vero_e2e_bot",

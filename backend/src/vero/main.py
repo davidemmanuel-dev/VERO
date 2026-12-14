@@ -64,6 +64,7 @@ from vero.services.replies import ReplyHub
 from vero.services.sync import SyncRunner
 from vero.services.tasks import TaskRunner
 from vero.services.telegram import TelegramService
+from vero.services.telegram import polling as telegram_polling
 from vero.services.temporary import SWEEP_SECONDS, purge_expired_chats
 from vero.services.usage import Budget, Meter
 from vero.services.watchers import WatchRunner
@@ -214,6 +215,8 @@ def create_app(
         if settings.enable_scheduler and settings.backup_key is not None:
             report = _backup_report(db, app.state.notify)
             loops.append(asyncio.create_task(backup.loop(settings, report)))
+        if telegram_polling(settings):
+            loops.append(asyncio.create_task(app.state.telegram.poll_loop()))
         yield
         for job in loops:
             job.cancel()
