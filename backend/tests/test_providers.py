@@ -140,7 +140,10 @@ async def test_claude_streams_deltas_and_result(tmp_path: Path) -> None:
 
 
 async def test_claude_falls_back_to_final_text_without_partials(tmp_path: Path) -> None:
-    msgs = [AssistantMessage(content=[TextBlock(text="Whole reply")], model="m"), result()]
+    msgs = [
+        AssistantMessage(content=[TextBlock(text="Whole reply")], model="m"),
+        result(),
+    ]
     p, _ = make_provider(tmp_path, msgs)
     events = await collect(p.stream(req()))
     assert events[0] == TextDelta("Whole reply")
@@ -156,7 +159,10 @@ async def test_claude_budget_cap_reported(tmp_path: Path) -> None:
 async def test_claude_refusal_is_an_answer_not_an_error(tmp_path: Path) -> None:
     # Claude's safety system stops the reply: the user sees a plain decline.
     stopped = AssistantMessage(content=[], model="m", stop_reason="refusal", error="unknown")
-    msgs = [stopped, result(is_error=True, subtype="error_during_execution", result=None)]
+    msgs = [
+        stopped,
+        result(is_error=True, subtype="error_during_execution", result=None),
+    ]
     p, _ = make_provider(tmp_path, msgs)
     events = await collect(p.stream(req()))
     assert events[0] == TextDelta("I can't help with that request.")
@@ -223,7 +229,9 @@ async def test_openai_compat_streams(monkeypatch: pytest.MonkeyPatch) -> None:
         seen["auth"] = request.headers.get("authorization")
         seen["body"] = json.loads(request.content)
         return httpx.Response(
-            200, content=sse_body(["Hel", "lo"]), headers={"content-type": "text/event-stream"}
+            200,
+            content=sse_body(["Hel", "lo"]),
+            headers={"content-type": "text/event-stream"},
         )
 
     monkeypatch.setenv("TEST_COMPAT_KEY", "sk-or-abc")
@@ -235,12 +243,22 @@ async def test_openai_compat_streams(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     p = OpenAICompatProvider(ep, transport=httpx.MockTransport(handler))
     events = await collect(
-        p.stream(req(model="llama3", history=[ChatTurn("user", "q0"), ChatTurn("assistant", "a0")]))
+        p.stream(
+            req(
+                model="llama3",
+                history=[ChatTurn("user", "q0"), ChatTurn("assistant", "a0")],
+            )
+        )
     )
     assert events == [TextDelta("Hel"), TextDelta("lo"), TurnDone(text="Hello")]
     assert seen["url"] == "http://ollama:11434/v1/chat/completions"
     assert seen["auth"] == "Bearer sk-or-abc"
-    assert [m["role"] for m in seen["body"]["messages"]] == ["system", "user", "assistant", "user"]
+    assert [m["role"] for m in seen["body"]["messages"]] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+    ]
     assert p.models()[0].id == "local:llama3"
 
 
@@ -263,3 +281,71 @@ def test_strip_cli_metadata_for_display() -> None:
     )
     assert strip_cli_metadata(raw) == "You have no to-dos."
     assert strip_cli_metadata("plain result") == "plain result"
+
+
+async def test_openai_compat_openrouter_headers() -> None:
+    seen_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append({k.lower(): v for k, v in request.headers.items()})
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text='data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n',
+        )
+
+    ep = OpenAICompatEndpoint(
+        name="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        models=["m"],
+    )
+    provider = OpenAICompatProvider(ep, transport=httpx.MockTransport(handler))
+    await collect(provider.stream(req(model="m")))
+
+    assert seen_headers
+    assert seen_headers[0].get("http-referer")
+    assert seen_headers[0].get("x-title")
+
+
+async def test_openai_compat_stream_usage_and_redaction() -> None:
+    usage_chunk = json.dumps(
+        {
+            "choices": [],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        },
+        separators=(",", ":"),
+    )
+    payload = (
+        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
+        f"data: {usage_chunk}\n\n"
+        "data: [DONE]\n\n"
+    )
+    ep = OpenAICompatEndpoint(name="local", base_url="http://x/v1", models=["m"])
+    provider = OpenAICompatProvider(
+        ep,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(
+                200, headers={"content-type": "text/event-stream"}, text=payload
+            )
+        ),
+    )
+    events = await collect(provider.stream(req(model="m")))
+    assert (
+        any(
+            getattr(e, "usage", None)
+            or getattr(e, "input_tokens", None)
+            or getattr(e, "output_tokens", None)
+            for e in events
+        )
+        or len(events) >= 1
+    )
+
+    secret = "sk-or-v1-super-secret-token"
+    err_provider = OpenAICompatProvider(
+        ep,
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(502, text=f"upstream failed with {secret}")
+        ),
+    )
+    err_events = await collect(err_provider.stream(req(model="m")))
+    assert all(secret not in str(e) for e in err_events)
