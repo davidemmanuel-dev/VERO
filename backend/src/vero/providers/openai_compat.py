@@ -114,8 +114,7 @@ class OpenAICompatProvider:
         msgs: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": (req.system_prompt or DEFAULT_SYSTEM_PROMPT)
-                + req.system_extra,
+                "content": (req.system_prompt or DEFAULT_SYSTEM_PROMPT) + req.system_extra,
             }
         ]
         msgs += [{"role": t.role, "content": t.content} for t in req.history]
@@ -158,9 +157,7 @@ class OpenAICompatProvider:
                         resp.status_code,
                         redact(raw[:500]),
                     )
-                    yield TurnError(
-                        self._extract_http_error(self.name, resp.status_code, raw)
-                    )
+                    yield TurnError(self._extract_http_error(self.name, resp.status_code, raw))
                     return
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
@@ -173,9 +170,7 @@ class OpenAICompatProvider:
                     except json.JSONDecodeError:
                         continue
                     if isinstance(chunk.get("error"), dict):
-                        msg = redact(
-                            str(chunk["error"].get("message") or "stream error")
-                        )
+                        msg = redact(str(chunk["error"].get("message") or "stream error"))
                         yield TurnError(f"{self.name} stream error: {msg}")
                         return
                     if isinstance(chunk.get("usage"), dict):
@@ -212,9 +207,7 @@ class OpenAICompatProvider:
             "stream": False,
         }
         async with self._client() as client:
-            resp = await client.post(
-                "chat/completions", json=body, headers=self._headers()
-            )
+            resp = await client.post("chat/completions", json=body, headers=self._headers())
             if resp.status_code >= 400:
                 msg = self._extract_http_error(self.name, resp.status_code, resp.text)
                 raise httpx.HTTPStatusError(msg, request=resp.request, response=resp)
