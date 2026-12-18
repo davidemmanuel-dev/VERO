@@ -50,7 +50,10 @@ class OpenAICompatProvider:
     def models(self) -> list[ModelInfo]:
         return [
             ModelInfo(
-                id=f"{self.name}:{m}", provider=self.name, model=m, label=f"{m} ({self.name})"
+                id=f"{self.name}:{m}",
+                provider=self.name,
+                model=m,
+                label=f"{m} ({self.name})",
             )
             for m in self._endpoint.models
         ]
@@ -61,22 +64,58 @@ class OpenAICompatProvider:
             key = os.environ.get(self._endpoint.api_key_env)
             if key:
                 headers["authorization"] = f"Bearer {key}"
+            elif not self.local:
+                log.warning(
+                    "%s missing API key in env var %s",
+                    self.name,
+                    self._endpoint.api_key_env,
+                )
+        if "openrouter.ai" in self._endpoint.base_url or self.name == "openrouter":
+            referer = os.environ.get("OPENROUTER_HTTP_REFERER") or os.environ.get(
+                "VERO_PUBLIC_ORIGIN"
+            )
+            title = os.environ.get("OPENROUTER_APP_TITLE") or "Vero"
+            if referer:
+                headers["http-referer"] = referer
+            headers["x-title"] = title
         return headers
 
     def _client(self) -> httpx.AsyncClient:
+        base = self._endpoint.base_url.rstrip("/")
+        if not base.endswith("/"):
+            base += "/"
         return httpx.AsyncClient(
-            base_url=self._endpoint.base_url.rstrip("/") + "/",
+            base_url=base,
             timeout=httpx.Timeout(self._timeout, connect=10.0),
             transport=self._transport,
             follow_redirects=False,
         )
 
     @staticmethod
-    def _messages(req: ChatRequest) -> list[dict[str, str]]:
+    def _extract_http_error(provider: str, status_code: int, raw_text: str) -> str:
+        detail = ""
+        try:
+            payload = json.loads(raw_text)
+            if isinstance(payload, dict):
+                err = payload.get("error")
+                if isinstance(err, dict):
+                    detail = str(err.get("message") or err.get("code") or "")
+                elif isinstance(err, str):
+                    detail = err
+        except json.JSONDecodeError:
+            detail = raw_text.strip()
+        clean = redact(detail[:200]).strip()
+        if clean:
+            return f"{provider} returned HTTP {status_code}: {clean}"
+        return f"{provider} returned HTTP {status_code}."
+
+    @staticmethod
+    def _messages(req: ChatRequest) -> list[dict[str, Any]]:
         msgs: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": (req.system_prompt or DEFAULT_SYSTEM_PROMPT) + req.system_extra,
+                "content": (req.system_prompt or DEFAULT_SYSTEM_PROMPT)
+                + req.system_extra,
             }
         ]
         msgs += [{"role": t.role, "content": t.content} for t in req.history]
@@ -100,6 +139,7 @@ class OpenAICompatProvider:
             "model": request.model,
             "messages": self._messages(request),
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
         parts: list[str] = []
         usage: dict[str, object] = {}
@@ -111,14 +151,16 @@ class OpenAICompatProvider:
                 ) as resp,
             ):
                 if resp.status_code >= 400:
-                    await resp.aread()
+                    raw = (await resp.aread()).decode("utf-8", errors="replace")
                     log.warning(
                         "%s returned HTTP %s: %s",
                         self.name,
                         resp.status_code,
-                        redact(resp.text[:500]),
+                        redact(raw[:500]),
                     )
-                    yield TurnError(f"{self.name} returned HTTP {resp.status_code}.")
+                    yield TurnError(
+                        self._extract_http_error(self.name, resp.status_code, raw)
+                    )
                     return
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
@@ -130,6 +172,12 @@ class OpenAICompatProvider:
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(chunk.get("error"), dict):
+                        msg = redact(
+                            str(chunk["error"].get("message") or "stream error")
+                        )
+                        yield TurnError(f"{self.name} stream error: {msg}")
+                        return
                     if isinstance(chunk.get("usage"), dict):
                         usage = _usage(chunk["usage"])
                     for choice in chunk.get("choices") or []:
@@ -137,9 +185,13 @@ class OpenAICompatProvider:
                         if text:
                             parts.append(text)
                             yield TextDelta(text)
+        except httpx.TimeoutException as exc:
+            log.warning("%s stream timed out: %s", self.name, redact(repr(exc)))
+            yield TurnError(f"{self.name} timed out while streaming.")
+            return
         except httpx.HTTPError as exc:
             log.warning("%s stream failed: %s", self.name, redact(repr(exc)))
-            yield TurnError(f"Could not reach {self.name}.")
+            yield TurnError(f"Could not reach {self.name} ({self._endpoint.base_url}).")
             return
         yield TurnDone(text="".join(parts), usage=usage)
 
@@ -160,8 +212,12 @@ class OpenAICompatProvider:
             "stream": False,
         }
         async with self._client() as client:
-            resp = await client.post("chat/completions", json=body, headers=self._headers())
-            resp.raise_for_status()
+            resp = await client.post(
+                "chat/completions", json=body, headers=self._headers()
+            )
+            if resp.status_code >= 400:
+                msg = self._extract_http_error(self.name, resp.status_code, resp.text)
+                raise httpx.HTTPStatusError(msg, request=resp.request, response=resp)
             data = resp.json()
         return Completion(
             text=str(data["choices"][0]["message"]["content"] or ""),
@@ -174,7 +230,10 @@ def _usage(raw: Any) -> dict[str, object]:
     if not isinstance(raw, dict):
         return {}
     out: dict[str, object] = {}
-    for src, dst in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+    for src, dst in (
+        ("prompt_tokens", "input_tokens"),
+        ("completion_tokens", "output_tokens"),
+    ):
         if isinstance(raw.get(src), int):
             out[dst] = raw[src]
     return out
