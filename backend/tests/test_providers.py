@@ -250,7 +250,7 @@ async def test_openai_compat_http_error() -> None:
         ep, transport=httpx.MockTransport(lambda r: httpx.Response(500, text="boom"))
     )
     events = await collect(p.stream(req(model="m")))
-    assert events == [TurnError("local returned HTTP 500.")]
+    assert events == [TurnError("local returned HTTP 500: boom")]
 
 
 def test_strip_cli_metadata_for_display() -> None:
