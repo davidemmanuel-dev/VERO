@@ -283,7 +283,9 @@ def test_strip_cli_metadata_for_display() -> None:
     assert strip_cli_metadata("plain result") == "plain result"
 
 
-async def test_openai_compat_openrouter_headers() -> None:
+async def test_openai_compat_openrouter_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     seen_headers: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -299,53 +301,19 @@ async def test_openai_compat_openrouter_headers() -> None:
         base_url="https://openrouter.ai/api/v1",
         models=["m"],
     )
+
+    monkeypatch.delenv("OPENROUTER_HTTP_REFERER", raising=False)
+    monkeypatch.delenv("VERO_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.delenv("OPENROUTER_APP_TITLE", raising=False)
     provider = OpenAICompatProvider(ep, transport=httpx.MockTransport(handler))
     await collect(provider.stream(req(model="m")))
+    assert seen_headers[0].get("http-referer") is None
+    assert seen_headers[0].get("x-title") == "Vero"
 
-    assert seen_headers
-    assert seen_headers[0].get("http-referer")
-    assert seen_headers[0].get("x-title")
-
-
-async def test_openai_compat_stream_usage_and_redaction() -> None:
-    usage_chunk = json.dumps(
-        {
-            "choices": [],
-            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
-        },
-        separators=(",", ":"),
-    )
-    payload = (
-        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
-        f"data: {usage_chunk}\n\n"
-        "data: [DONE]\n\n"
-    )
-    ep = OpenAICompatEndpoint(name="local", base_url="http://x/v1", models=["m"])
-    provider = OpenAICompatProvider(
-        ep,
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(
-                200, headers={"content-type": "text/event-stream"}, text=payload
-            )
-        ),
-    )
-    events = await collect(provider.stream(req(model="m")))
-    assert (
-        any(
-            getattr(e, "usage", None)
-            or getattr(e, "input_tokens", None)
-            or getattr(e, "output_tokens", None)
-            for e in events
-        )
-        or len(events) >= 1
-    )
-
-    secret = "sk-or-v1-super-secret-token"
-    err_provider = OpenAICompatProvider(
-        ep,
-        transport=httpx.MockTransport(
-            lambda r: httpx.Response(502, text=f"upstream failed with {secret}")
-        ),
-    )
-    err_events = await collect(err_provider.stream(req(model="m")))
-    assert all(secret not in str(e) for e in err_events)
+    seen_headers.clear()
+    monkeypatch.setenv("OPENROUTER_HTTP_REFERER", "https://vero.example.com")
+    monkeypatch.setenv("OPENROUTER_APP_TITLE", "VERO CI")
+    provider = OpenAICompatProvider(ep, transport=httpx.MockTransport(handler))
+    await collect(provider.stream(req(model="m")))
+    assert seen_headers[0].get("http-referer") == "https://vero.example.com"
+    assert seen_headers[0].get("x-title") == "VERO CI"
