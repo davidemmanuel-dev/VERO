@@ -240,6 +240,7 @@ class Settings(BaseSettings):
                 "without credentials, query, or fragment"
             )
         return value.rstrip("/")
+
     code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     code_timeout_seconds: int = Field(default=60, ge=5, le=600)
     code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")

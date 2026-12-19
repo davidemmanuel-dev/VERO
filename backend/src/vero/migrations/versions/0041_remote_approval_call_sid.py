@@ -1,4 +1,4 @@
-﻿"""add Twilio Call SID to remote approval sessions
+"""add Twilio Call SID to remote approval sessions
 
 Revision ID: 0041
 Revises: 0040

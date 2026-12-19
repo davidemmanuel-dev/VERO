@@ -1,4 +1,3 @@
-
 """remote approval settings for secure phone-based approvals
 
 Revision ID: 0039
