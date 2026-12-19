@@ -210,6 +210,23 @@ class MfaChallenge(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class RemoteApprovalSettings(Base):
+    """Per-user settings for securely authenticated remote approvals."""
+
+    __tablename__ = "remote_approval_settings"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    pin_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class RateEvent(Base):
     """Persistent rate-limit events. Keys are sha256-hashed (no raw IPs or usernames)."""
 
@@ -218,6 +235,26 @@ class RateEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     key_hash: Mapped[str] = mapped_column(String(64), index=True)
     ts: Mapped[float] = mapped_column(Float, index=True)
+
+
+class RemoteApprovalSession(Base):
+    """Short-lived phone session bound to one exact pending approval."""
+
+    __tablename__ = "remote_approval_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    approval_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    call_sid: Mapped[str | None] = mapped_column(String(34), unique=True, nullable=True)
+    action_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class PermissionRule(Base):

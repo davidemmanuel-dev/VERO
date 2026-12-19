@@ -217,6 +217,30 @@ class Settings(BaseSettings):
     twilio_account_sid: str | None = Field(default=None, pattern=r"^AC[0-9a-fA-F]{32}$")
     twilio_auth_token: SecretStr | None = None
     twilio_from: str | None = Field(default=None, pattern=r"^\+[1-9]\d{7,14}$")
+    # Public HTTPS base URL for the narrowly scoped remote-approval callbacks.
+    # Separate from public_origin, which belongs to the browser.
+    remote_approval_public_url: str | None = None
+
+    @field_validator("remote_approval_public_url")
+    @classmethod
+    def _valid_remote_approval_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError(
+                "VERO_REMOTE_APPROVAL_PUBLIC_URL must be an HTTPS base URL "
+                "without credentials, query, or fragment"
+            )
+        return value.rstrip("/")
+
     code_image: str = Field(default="vero-python-runner:1", pattern=r"^[a-z0-9][a-z0-9._/:@-]*$")
     code_timeout_seconds: int = Field(default=60, ge=5, le=600)
     code_memory: str = Field(default="1g", pattern=r"^[0-9]+[kmg]$")
