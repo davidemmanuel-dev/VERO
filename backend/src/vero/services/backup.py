@@ -31,6 +31,7 @@ import sqlite3
 import tarfile
 import tempfile
 from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -334,7 +335,7 @@ def restore(settings: Settings, archive: Path, target: Path) -> int:
     try:
         with archive.open("rb") as src:
             files = _restore_stream(src, passphrase, target)
-        with sqlite3.connect(target / "vero.db") as con:
+        with closing(sqlite3.connect(target / "vero.db")) as con:
             ok = con.execute("PRAGMA integrity_check").fetchone()
         if not ok or ok[0] != "ok":
             raise BackupError("The restored database failed its integrity check.")

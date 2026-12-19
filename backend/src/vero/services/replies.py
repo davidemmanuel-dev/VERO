@@ -94,9 +94,16 @@ class ReplyHub:
             if job.done:
                 return
             waiter = job.changed
+            # Let the background drain task publish an immediately available
+            # first event before treating the stream as idle.
+            await asyncio.sleep(0)
+            if i < len(job.events) or job.done:
+                continue
             try:
                 await asyncio.wait_for(waiter.wait(), timeout=heartbeat)
             except TimeoutError:
+                if i < len(job.events) or job.done:
+                    continue
                 yield None
 
     # -- stopping --------------------------------------------------------------------
