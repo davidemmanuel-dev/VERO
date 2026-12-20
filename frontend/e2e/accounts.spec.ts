@@ -46,7 +46,7 @@ test("invite → join → 2FA sign-in → export → delete account", async ({ p
   const secret = (await settings.getByTestId("totp-secret").textContent())!.trim();
   const step = currentStep();
   await settings.getByLabel("Authenticator code").fill(totpAt(secret, step));
-  await settings.getByRole("button", { name: "Turn on" }).click();
+  await settings.getByRole("button", { name: "Turn on", exact: true }).click();
   const codeItems = settings.getByRole("list", { name: "Recovery codes" }).getByRole("listitem");
   await expect(codeItems).toHaveCount(10);
   const recoveryCode = (await codeItems.first().textContent())!.trim();
