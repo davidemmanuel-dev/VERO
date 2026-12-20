@@ -3,6 +3,35 @@
 From nothing to talking with Vero in about 15 minutes. You need Docker (with Compose) and an
 Anthropic API key. Everything else is optional, and `vero doctor` tells you what is missing.
 
+## On Windows: the easy way
+
+No typing commands. Everything runs on your own PC, free (you pay only for what Claude uses).
+
+1. **Install Docker Desktop** from <https://www.docker.com/products/docker-desktop/>. Keep the
+   default options and restart your PC if it asks. Open Docker Desktop once, accept its terms,
+   and wait until it says *Engine running*.
+2. **Download Vero**: on <https://github.com/davidemmanuel-dev/VERO>, click the green **Code**
+   button, then **Download ZIP**. Right-click the ZIP, choose **Extract All**, and put the
+   folder somewhere easy, like Documents.
+3. **Get a Claude API key** at <https://console.anthropic.com/settings/keys> (add a little
+   credit under Billing first). It starts with `sk-ant-`.
+4. **Double-click `Start Vero`** in the Vero folder. If Windows says it protected your PC,
+   click **More info**, then **Run anyway**. Paste your key when it asks (right-click pastes;
+   it stays hidden). The first start takes 5 to 15 minutes.
+5. Your browser opens <http://localhost:3000>. The window shows a **setup code** and copies
+   it for you: paste it (Ctrl+V) to make your account. Then turn on two-factor sign-in in
+   **Settings**.
+
+After that, Vero keeps running whenever Docker Desktop is open. Bookmark
+<http://localhost:3000>. To turn it off, double-click `Stop Vero`. To start it again, or to
+check that everything is fine, double-click `Start Vero`: it only does what is missing and
+runs `vero doctor` for you.
+
+Vero only listens on your own PC, so your phone can't reach it, and phone approvals and
+remote access need a public address (a server). Everything else works locally.
+
+The rest of this page is the same setup typed by hand (Windows PowerShell, macOS or Linux).
+
 ## 1. Start Vero
 
 ```bash
@@ -10,7 +39,8 @@ git clone https://github.com/davidemmanuel-dev/VERO.git vero && cd vero
 cp .env.example .env
 ```
 
-Open `.env` and set your key, with nothing around it (no spaces, no quotes):
+(In Windows Command Prompt, use `copy` instead of `cp`.) Open `.env` (on Windows:
+`notepad .env`, so Notepad doesn't save it as `.env.txt`) and set your key, with nothing around it (no spaces, no quotes):
 
 ```bash
 ANTHROPIC_API_KEY=sk-ant-...
@@ -27,6 +57,7 @@ docker compose up -d --build
 
 1. Open <http://localhost:3000>.
 2. Get the one-time setup code: `docker compose logs api | grep "SETUP CODE"`
+   (in Windows PowerShell: `docker compose logs api | Select-String "SETUP CODE"`)
 3. Create the owner account. In **Settings**, turn on two-factor sign-in.
 
 You can chat now. The steps below add voice, web search and backups.
