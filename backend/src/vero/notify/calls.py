@@ -4,7 +4,9 @@ happens.
 A call goes through Twilio's REST API with the words in the request itself (inline TwiML),
 so this server never needs to be reachable from the internet, and nothing calls back into
 it. (Remote approval is the one exception, and only when the operator sets
-VERO_REMOTE_APPROVAL_PUBLIC_URL: see services/remote_approval.py.) What is spoken comes from Vero's own templates and the user's own labels ("Ada replied,
+VERO_REMOTE_APPROVAL_PUBLIC_URL: see services/remote_approval.py.)
+
+What is spoken comes from Vero's own templates and the user's own labels ("Ada replied,
 about the signed contract"), never from an email, a web page or model output; it does pass
 through Twilio and the phone network, which the settings page says.
 
