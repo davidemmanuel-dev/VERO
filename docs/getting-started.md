@@ -87,7 +87,10 @@ and one web search, and decrypts your newest backup.
 
 ## 4. Voice (optional)
 
-Add to `.env` (ElevenLabs hears you and speaks; one key does both):
+On Windows, double-click **`Set Up Extras`**, answer **y** to voice, and paste your
+ElevenLabs key (and, if you like, a voice ID). It saves them and restarts Vero.
+
+By hand, add to `.env` (ElevenLabs hears you and speaks; one key does both):
 
 ```bash
 VERO_VOICE_STT=elevenlabs

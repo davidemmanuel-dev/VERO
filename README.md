@@ -18,7 +18,8 @@ walks through setup, voice, web search and backups on one page.
 **On Windows:** install Docker Desktop, then double-click `Start Vero` in this folder. It
 asks for your Claude key, starts Vero, checks it with `vero doctor`, shows the setup code
 and opens your browser ([details](docs/getting-started.md#on-windows-the-easy-way)).
-`Stop Vero` turns it off.
+`Stop Vero` turns it off. `Set Up Extras` turns on voice, web search, local AI, Telegram
+and Google, asking about each ([docs/extras.md](docs/extras.md)).
 
 ```bash
 cp .env.example .env

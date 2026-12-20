@@ -1,10 +1,11 @@
 <#
 .SYNOPSIS
   Turns on Vero's extras in .env: private web search (SearXNG), local AI (Ollama), and,
-  if you want, Telegram and Google (Gmail, Calendar, Drive).
+  if you want, voice (ElevenLabs), Telegram and Google (Gmail, Calendar, Drive).
 
 .DESCRIPTION
-  Run it from the folder that holds docker-compose.yml:
+  The easy way: double-click "Set Up Extras.cmd" in the Vero folder. It asks about each
+  extra, then restarts Vero. Or run it from the folder that holds docker-compose.yml:
       powershell -ExecutionPolicy Bypass -File scripts\setup-extras.ps1
 
   - Adds only settings that are missing; a setting you already have is left alone.
@@ -71,6 +72,37 @@ function Ask-YesNo([string]$question) {
     return $a -match "^(y|yes)$"
 }
 
+# Like Ask-YesNo, but Enter means yes. With -NoPrompts the answer is yes (the old behaviour).
+function Ask-YesDefault([string]$question) {
+    if ($NoPrompts) { return $true }
+    $a = Read-Host "$question [Y/n]"
+    return $a -notmatch "^(n|no)$"
+}
+
+# Sets a value even if the line exists (used where an "off" value means "not set up yet").
+function Set-Value([string]$name, [string]$value) {
+    $i = Find-Setting $name
+    if ($i -ge 0) {
+        if ($lines[$i] -eq "$name=$value") { return }
+        $lines[$i] = "$name=$value"
+    } else { $lines.Add("$name=$value") }
+    $added.Add($name)
+}
+
+function Get-Setting([string]$name) {
+    $i = Find-Setting $name
+    if ($i -lt 0) { return "" }
+    return ($lines[$i] -replace "^[^=]*=", "").Trim().Trim('"').Trim("'")
+}
+
+# -- Which of the two big extras to turn on (asked only when the script is interactive) ------
+if (-not $SkipSearch -and -not (Test-Setting "VERO_SEARCH_PROVIDER")) {
+    if (-not (Ask-YesDefault "Turn on private web search? (free, no account; a small download)")) { $SkipSearch = $true }
+}
+if (-not $SkipLocalAI -and -not (Test-Setting "VERO_PRIVATE_MODEL")) {
+    if (-not (Ask-YesDefault "Turn on local AI for private chats? (free; downloads about 2.3 GB and uses up to 6 GB of memory)")) { $SkipLocalAI = $true }
+}
+
 # -- Containers: which extras Docker starts ----------------------------------------------
 $profiles = @()
 $current = Find-Setting "COMPOSE_PROFILES"
@@ -96,6 +128,30 @@ if (-not $SkipLocalAI) {
     Set-Missing "VERO_EMBEDDING_PROVIDER" "openai_compat"
     Set-Missing "VERO_EMBEDDING_BASE_URL" "http://ollama:11434/v1"
     Set-Missing "VERO_EMBEDDING_MODEL" "nomic-embed-text"
+}
+
+# -- Voice (optional): ElevenLabs hears you and speaks, with one key -----------------------
+$stt = Get-Setting "VERO_VOICE_STT"
+if (($stt -eq "" -or $stt -eq "off") -and (Ask-YesNo "Set up voice now, so Vero can hear you? (you need an ElevenLabs API key, see docs\getting-started.md)")) {
+    Write-Host "Make a key at https://elevenlabs.io/app/settings/api-keys with Speech to Text and Text to Speech access."
+    $key = Read-Secret "Paste the ElevenLabs key (hidden, starts with sk_)"
+    if ($key -match "^sk_[A-Za-z0-9]{20,}$") {
+        Set-Missing "VERO_ELEVENLABS_API_KEY" $key
+        Set-Value "VERO_VOICE_STT" "elevenlabs"
+        Write-Host "Optional: Vero's own voice. In ElevenLabs open Voices, pick one, and click Copy voice ID."
+        $voice = (Read-Host "Paste the voice ID (Enter to keep your device's own voice)").Trim()
+        $tts = Get-Setting "VERO_VOICE_TTS"
+        if ($voice -match "^[A-Za-z0-9]{10,40}$") {
+            Set-Missing "VERO_ELEVENLABS_VOICE_ID" $voice
+            # Only replace the default (device voices); a voice service you chose stays.
+            if ($tts -eq "" -or $tts -eq "browser") { Set-Value "VERO_VOICE_TTS" "elevenlabs" }
+        } elseif ($voice) {
+            Write-Warning "That doesn't look like a voice ID (letters and digits only). Vero will use your device's own voice."
+        }
+    } else {
+        Write-Warning "That doesn't look like an ElevenLabs key (it starts with sk_). Voice skipped."
+    }
+    $key = $null
 }
 
 # -- Telegram (optional) -------------------------------------------------------------------
@@ -135,7 +191,7 @@ if ($updated -eq $original) {
     Write-Host ("Updated .env (backup: " + (Split-Path -Leaf $backup) + "). Set: " + (($added | Select-Object -Unique) -join ", "))
 }
 Write-Host ""
-Write-Host "Next: docker compose up -d --build"
+if ($env:VERO_EXTRAS_RESTARTS -ne "1") { Write-Host "Next: docker compose up -d --build (or double-click Start Vero)" }
 if (-not $SkipLocalAI) {
     Write-Host "The first start downloads the local AI models (a few GB). Watch it with: docker compose logs -f ollama-models"
 }
