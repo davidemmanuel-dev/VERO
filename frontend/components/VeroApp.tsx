@@ -22,7 +22,9 @@ export default function VeroApp() {
       setStatus(await api.status());
       setError(null);
     } catch {
-      setError("Cannot reach the Vero API. Is the backend running?");
+      setError(
+        "Vero isn't answering. If it runs on this computer, open Start Vero, wait a minute for it to start, then try again.",
+      );
     }
   }, []);
 
@@ -36,9 +38,11 @@ export default function VeroApp() {
     return (
       <main className="flex h-full items-center justify-center p-6 text-center">
         <div>
-          <p className="mb-4 text-red-300">{error}</p>
+          <p role="alert" className="mx-auto mb-4 max-w-sm text-red-300">
+            {error}
+          </p>
           <button className="vero-chip rounded-xl px-4 py-2" onClick={() => void refresh()}>
-            Retry
+            Try again
           </button>
         </div>
       </main>

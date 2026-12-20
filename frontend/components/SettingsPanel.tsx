@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useDialog } from "@/lib/useDialog";
 import QRCode from "qrcode";
 import {
   api,
@@ -658,6 +659,7 @@ function ToolsAndPermissions() {
 }
 
 export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props) {
+  const dialogRef = useDialog(onClose);
   const [account, setAccount] = useState<Account | null>(null);
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => setAccount(await api.account()), []);
@@ -668,7 +670,7 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
   }, [reload]);
 
   return (
-    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" role="dialog" aria-label="Settings">
+    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings">
       <div className="max-h-[90%] w-full min-w-0 max-w-lg space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Settings</h2>
@@ -678,6 +680,7 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
           Signed in as <strong>{user.username}</strong> ({user.role})
         </p>
         <Msg error={error} />
+        {!account && !error && <p className="text-sm text-zinc-500">Loading…</p>}
         {account && (
           <>
             <Section title="Password">
