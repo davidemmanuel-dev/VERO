@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSidebarIfMobile, signIn } from "./helpers";
+import { openSidebarIfMobile, showMoreTools, signIn } from "./helpers";
 
 test("main chat flow: stream, title, history, markdown, search, presets, logout", async ({ page }) => {
   const cspErrors: string[] = [];
@@ -57,7 +57,8 @@ test("main chat flow: stream, title, history, markdown, search, presets, logout"
   // 6) presets: create one and start a chat with it
   await openSidebarIfMobile(page);
   await page.getByLabel("Search chats").fill("");
-  await page.getByRole("button", { name: "Presets" }).click();
+  await showMoreTools(page);
+  await page.getByRole("button", { name: "Presets", exact: true }).click();
   await page.getByRole("button", { name: "New preset" }).click();
   await page.getByLabel("Preset name").fill(`Pirate ${stamp}`);
   await page.getByLabel("System prompt").fill("Talk like a pirate.");

@@ -9,6 +9,7 @@ import {
   type DragEvent,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   api,
@@ -107,11 +108,76 @@ type ActiveChat = Chat & Partial<Pick<ChatDetail, "summary" | "summary_upto_id" 
 type Props = { user: User; onLogout: () => void; onAccountDeleted: () => void };
 
 const STARTERS = [
-  { title: "Plan my day", hint: "From my to-dos and reminders", prompt: "Look at my to-dos and reminders and suggest a plan for today.", icon: IconCalendar, tint: "text-sky-300" },
-  { title: "Read a web page", hint: "Summarize a link for me", prompt: "Summarize this page in five bullet points: ", icon: IconGlobe, tint: "text-cyan-300" },
-  { title: "Remember something", hint: "About you, in every chat", prompt: "Please remember that I ", icon: IconSpark, tint: "text-violet-300" },
-  { title: "Add a reminder", hint: "A to-do with a time", prompt: "Remind me tomorrow at 9am to ", icon: IconBell, tint: "text-fuchsia-300" },
+  { title: "Plan my day", hint: "From my to-dos and reminders", prompt: "Look at my to-dos and reminders and suggest a plan for today.", icon: IconCalendar },
+  { title: "Read a web page", hint: "Summarize a link for me", prompt: "Summarize this page in five bullet points: ", icon: IconGlobe },
+  { title: "Remember something", hint: "About you, in every chat", prompt: "Please remember that I ", icon: IconSpark },
+  { title: "Add a reminder", hint: "A to-do with a time", prompt: "Remind me tomorrow at 9am to ", icon: IconBell },
 ];
+
+// The sidebar's chat list, grouped by when each chat was last used.
+function chatGroups(chats: Chat[], now = new Date()) {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const weekAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+  const groups: { label: string; chats: Chat[] }[] = [
+    { label: "Today", chats: [] },
+    { label: "Previous 7 days", chats: [] },
+    { label: "Older", chats: [] },
+  ];
+  for (const c of chats) {
+    const t = Date.parse(c.updated_at || c.created_at);
+    groups[Number.isNaN(t) || t >= startOfToday ? 0 : t >= weekAgo ? 1 : 2].chats.push(c);
+  }
+  return groups.filter((g) => g.chats.length > 0);
+}
+
+function SideHeading({ children }: { children: ReactNode }) {
+  return (
+    <h3 className="px-3 pb-1 pt-1 text-[11px] font-medium uppercase tracking-[0.12em] text-zinc-500">{children}</h3>
+  );
+}
+
+function SideGroup({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="mb-3">
+      <SideHeading>{label}</SideHeading>
+      <div className="space-y-0.5">{children}</div>
+    </section>
+  );
+}
+
+function SideLink({
+  icon: Icon,
+  label,
+  count = 0,
+  aria,
+  onClick,
+}: {
+  icon: (p: { className?: string }) => ReactNode;
+  label: string;
+  count?: number;
+  aria?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={aria}
+      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white"
+    >
+      <Icon className="h-4.5 w-4.5 shrink-0 text-zinc-400" />
+      {label}
+      {count > 0 && (
+        <span
+          aria-hidden="true"
+          className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-400/15 px-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30"
+        >
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
 
 function greeting(d = new Date()) {
   const h = d.getHours();
@@ -338,6 +404,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -1369,8 +1436,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   }, [wakeOn, wakeAvailable, call.open, pageVisible]);
   useEffect(() => () => wakeRef.current?.stop(), []);
   const initial = (user.username[0] ?? "?").toUpperCase();
-  const navBtn =
-    "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white";
+  const openPanel = (open: (v: boolean) => void) => {
+    setSidebarOpen(false);
+    open(true);
+  };
   const selectCls =
     "rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-sm text-zinc-200 outline-none transition hover:bg-white/[0.07] focus:border-violet-400/60";
 
@@ -1389,162 +1458,22 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/vero-mark.png" alt="" className="h-5 w-5 object-contain" />
           </span>
-          <div className="leading-tight">
-            <div className="text-lg font-semibold tracking-[0.18em]">VERO</div>
-            <div className="text-[10px] uppercase tracking-[0.22em] text-zinc-500">Your AI companion</div>
-          </div>
+          <div className="text-lg font-semibold tracking-[0.18em]">VERO</div>
         </div>
 
-        <div className="space-y-0.5 px-3">
+        <div className="space-y-2 px-3">
           <button
             onClick={newChat}
             aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
             title="New chat (Ctrl+Shift+O)"
-            className="vero-primary mb-2 flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold"
+            className="vero-primary flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold"
           >
             <IconPlus className="h-4 w-4" />
             New chat
+            <kbd aria-hidden="true" className="ml-auto hidden rounded-md bg-white/15 px-1.5 font-mono text-[10px] font-normal text-white/80 md:inline">
+              Ctrl ⇧ O
+            </kbd>
           </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setPresetsOpen(true);
-            }}
-            className={navBtn}
-          >
-            <IconSliders className="h-4.5 w-4.5 text-sky-300" />
-            Presets
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setKnowledgeOpen(true);
-            }}
-            className={navBtn}
-          >
-            <IconBook className="h-4.5 w-4.5 text-cyan-300" />
-            Knowledge
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setMemoryOpen(true);
-            }}
-            aria-label={toReview.length ? `Memory, ${toReview.length} to review` : "Memory"}
-            className={navBtn}
-          >
-            <IconSpark className="h-4.5 w-4.5 text-violet-300" />
-            Memory
-            {toReview.length > 0 && (
-              <span
-                aria-hidden="true"
-                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
-              >
-                {toReview.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setGraphOpen(true);
-            }}
-            aria-label={graphToReview ? `Knowledge graph, ${graphToReview} to review` : "Knowledge graph"}
-            className={navBtn}
-          >
-            <IconGraph className="h-4.5 w-4.5 text-fuchsia-300" />
-            Knowledge graph
-            {graphToReview > 0 && (
-              <span
-                aria-hidden="true"
-                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
-              >
-                {graphToReview}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setTodayOpen(true);
-            }}
-            aria-label={
-              suggestionCount ? `Today, ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"}` : "Today"
-            }
-            className={navBtn}
-          >
-            <IconSpark className="h-4.5 w-4.5 text-amber-300" />
-            Today
-            {suggestionCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
-              >
-                {suggestionCount}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setTasksOpen(true);
-            }}
-            aria-label={actionsWaiting ? `Scheduled tasks, ${actionsWaiting} to approve` : "Scheduled tasks"}
-            className={navBtn}
-          >
-            <IconClock className="h-4.5 w-4.5 text-cyan-300" />
-            Scheduled tasks
-            {actionsWaiting > 0 && (
-              <span
-                aria-hidden="true"
-                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
-              >
-                {actionsWaiting}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setWatchersOpen(true);
-            }}
-            aria-label={watchNews ? `Watchers, ${watchNews} new` : "Watchers"}
-            className={navBtn}
-          >
-            <IconEye className="h-4.5 w-4.5 text-emerald-300" />
-            Watchers
-            {watchNews > 0 && (
-              <span
-                aria-hidden="true"
-                className="ml-auto min-w-5 rounded-full bg-amber-400 px-1.5 text-center text-xs font-semibold text-amber-950"
-              >
-                {watchNews}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setUsageOpen(true);
-            }}
-            className={navBtn}
-          >
-            <IconChart className="h-4.5 w-4.5 text-violet-300" />
-            Usage and cost
-          </button>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setSkillsOpen(true);
-            }}
-            className={navBtn}
-          >
-            <IconWand className="h-4.5 w-4.5 text-amber-200" />
-            Skills
-          </button>
-        </div>
-
-        <div className="px-3 pb-2 pt-3">
           <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 transition focus-within:border-violet-400/60">
             <IconSearch className="h-4 w-4 shrink-0 text-zinc-500" />
             <input
@@ -1557,70 +1486,147 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               onChange={(e) => setQuery(e.target.value)}
               className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-zinc-500"
             />
-            <kbd className="hidden rounded-md border border-white/10 px-1.5 text-[10px] text-zinc-500 md:inline">Ctrl K</kbd>
+            <kbd className="hidden rounded-md border border-white/10 px-1.5 font-mono text-[10px] text-zinc-500 md:inline">Ctrl K</kbd>
           </div>
         </div>
-        <div className="px-5 pb-1 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-          {hits ? "Results" : "Recent"}
-        </div>
-        <nav className="flex-1 overflow-y-auto px-2 pb-2">
+
+        <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
+          {!hits && (
+            <>
+              <SideGroup label="Your day">
+                <SideLink
+                  icon={IconSpark}
+                  label="Today"
+                  count={suggestionCount}
+                  aria={suggestionCount ? `Today, ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"}` : "Today"}
+                  onClick={() => openPanel(setTodayOpen)}
+                />
+                <SideLink
+                  icon={IconClock}
+                  label="Scheduled tasks"
+                  count={actionsWaiting}
+                  aria={actionsWaiting ? `Scheduled tasks, ${actionsWaiting} to approve` : "Scheduled tasks"}
+                  onClick={() => openPanel(setTasksOpen)}
+                />
+                <SideLink
+                  icon={IconEye}
+                  label="Watchers"
+                  count={watchNews}
+                  aria={watchNews ? `Watchers, ${watchNews} new` : "Watchers"}
+                  onClick={() => openPanel(setWatchersOpen)}
+                />
+              </SideGroup>
+              <SideGroup label="What Vero knows">
+                <SideLink
+                  icon={IconSpark}
+                  label="Memory"
+                  count={toReview.length}
+                  aria={toReview.length ? `Memory, ${toReview.length} to review` : "Memory"}
+                  onClick={() => openPanel(setMemoryOpen)}
+                />
+                <SideLink icon={IconBook} label="Knowledge" onClick={() => openPanel(setKnowledgeOpen)} />
+                <SideLink
+                  icon={IconGraph}
+                  label="Knowledge graph"
+                  count={graphToReview}
+                  aria={graphToReview ? `Knowledge graph, ${graphToReview} to review` : "Knowledge graph"}
+                  onClick={() => openPanel(setGraphOpen)}
+                />
+                <button
+                  type="button"
+                  aria-expanded={moreOpen}
+                  aria-controls="sidebar-more"
+                  onClick={() => setMoreOpen((o) => !o)}
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-white"
+                >
+                  <span className={`flex h-4.5 w-4.5 items-center justify-center transition-transform ${moreOpen ? "rotate-90" : ""}`}>
+                    <IconChevron />
+                  </span>
+                  Presets, Skills, Usage
+                </button>
+                {moreOpen && (
+                  <div id="sidebar-more" className="space-y-0.5">
+                    <SideLink icon={IconSliders} label="Presets" onClick={() => openPanel(setPresetsOpen)} />
+                    <SideLink icon={IconWand} label="Skills" onClick={() => openPanel(setSkillsOpen)} />
+                    <SideLink icon={IconChart} label="Usage and cost" onClick={() => openPanel(setUsageOpen)} />
+                  </div>
+                )}
+              </SideGroup>
+            </>
+          )}
+        <nav aria-label="Chat history" className="mt-3">
           {hits ? (
-            <ul aria-label="Search results" className="space-y-0.5">
-              {hits.length === 0 && <li className="px-3 py-2 text-sm text-zinc-500">No matches</li>}
-              {hits.map((h) => (
-                <li key={`${h.conversation_id}-${h.message_id ?? "t"}`}>
-                  <button
-                    onClick={() => void openChat(h.conversation_id)}
-                    className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-white/5"
-                  >
-                    <div className="truncate text-sm font-medium">{h.title}</div>
-                    <div className="truncate text-xs text-zinc-500">{h.snippet}</div>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <SideHeading>Results</SideHeading>
+              <ul aria-label="Search results" className="space-y-0.5">
+                {hits.length === 0 && <li className="px-3 py-2 text-sm text-zinc-500">No matches</li>}
+                {hits.map((h) => (
+                  <li key={`${h.conversation_id}-${h.message_id ?? "t"}`}>
+                    <button
+                      onClick={() => void openChat(h.conversation_id)}
+                      className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-white/5"
+                    >
+                      <div className="truncate text-sm font-medium">{h.title}</div>
+                      <div className="truncate text-xs text-zinc-500">{h.snippet}</div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
           ) : (
-            <ul aria-label="Chat list" className="space-y-0.5">
+            <ul aria-label="Chat list" className="space-y-3">
               {chats.length === 0 && (
-                <li className="px-3 py-2 text-sm text-zinc-500">Your chats will appear here.</li>
+                <li>
+                  <SideHeading>Recent</SideHeading>
+                  <p className="px-3 py-1 text-sm text-zinc-500">Your chats will appear here.</p>
+                </li>
               )}
-              {chats.map((c) => (
-                <li key={c.id} className="group flex items-center gap-0.5">
-                  <button
-                    onClick={() => void openChat(c.id)}
-                    className={`min-w-0 flex-1 truncate rounded-xl px-3 py-2 text-left text-sm transition ${
-                      c.id === activeId
-                        ? "bg-gradient-to-r from-violet-500/25 to-blue-500/5 font-medium text-white ring-1 ring-violet-400/25"
-                        : "text-zinc-300 hover:bg-white/5"
-                    }`}
-                  >
-                    {c.private && (
-                      <>
-                        <IconShield className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-emerald-300" />
-                        <span className="sr-only">Private: </span>
-                      </>
-                    )}
-                    {c.title}
-                  </button>
-                  <button
-                    aria-label={`Rename ${c.title}`}
-                    onClick={() => void renameChat(c)}
-                    className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-white/5 hover:text-zinc-100 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100"
-                  >
-                    <IconPencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    aria-label={`Delete ${c.title}`}
-                    onClick={() => void deleteChat(c)}
-                    className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-red-500/10 hover:text-red-300 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100"
-                  >
-                    <IconTrash className="h-3.5 w-3.5" />
-                  </button>
+              {chatGroups(chats).map((g) => (
+                <li key={g.label}>
+                  <SideHeading>{g.label}</SideHeading>
+                  <ul className="space-y-0.5">
+                    {g.chats.map((c) => (
+                      <li key={c.id} className="group relative flex items-center gap-0.5">
+                        <button
+                          onClick={() => void openChat(c.id)}
+                          aria-current={c.id === activeId ? "page" : undefined}
+                          className={`min-w-0 flex-1 truncate rounded-xl px-3 py-2 text-left text-sm transition ${
+                            c.id === activeId
+                              ? "bg-white/[0.07] font-medium text-white shadow-[inset_2px_0_0_0_#8b5cf6]"
+                              : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                          }`}
+                        >
+                          {c.private && (
+                            <>
+                              <IconShield className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-emerald-300" />
+                              <span className="sr-only">Private: </span>
+                            </>
+                          )}
+                          {c.title}
+                        </button>
+                        <button
+                          aria-label={`Rename ${c.title}`}
+                          onClick={() => void renameChat(c)}
+                          className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-white/5 hover:text-zinc-100 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        >
+                          <IconPencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          aria-label={`Delete ${c.title}`}
+                          onClick={() => void deleteChat(c)}
+                          className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-red-500/10 hover:text-red-300 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                        >
+                          <IconTrash className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </li>
               ))}
             </ul>
           )}
         </nav>
+        </div>
         <div className="flex items-center gap-2 border-t border-white/5 p-3">
           <span
             aria-hidden="true"
@@ -1737,18 +1743,24 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </button>
           )}
           <NotificationsBell onOpen={openLink} />
-          <select
-            aria-label="Model"
-            value={model}
-            onChange={(e) => void changeModel(e.target.value)}
-            className={`max-w-44 ${selectCls}`}
-          >
-            {(isPrivate ? models.filter((m) => localModels.includes(m.id)) : models).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+          <span className="relative flex min-w-0 items-center">
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute left-3 h-2 w-2 rounded-full ${isPrivate ? "bg-emerald-400" : "bg-violet-400 shadow-[0_0_8px_rgba(139,92,246,0.9)]"}`}
+            />
+            <select
+              aria-label="Model"
+              value={model}
+              onChange={(e) => void changeModel(e.target.value)}
+              className="max-w-44 rounded-full border border-white/10 bg-white/[0.04] py-1.5 pl-7 pr-2.5 text-sm text-zinc-200 outline-none transition hover:bg-white/[0.07] focus:border-violet-400/60 sm:max-w-52"
+            >
+              {(isPrivate ? models.filter((m) => localModels.includes(m.id)) : models).map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </span>
           {active && (
             <span className="text-xs tabular-nums text-zinc-500" title="Cost of this chat" data-testid="chat-cost">
               {money(active.total_cost_usd)}
@@ -1763,7 +1775,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           aria-label="Messages"
         >
           <div
-            className={`mx-auto w-full max-w-3xl px-4 ${empty ? "flex flex-1 flex-col justify-end pb-4 pt-4" : "space-y-6 py-6"}`}
+            className={`mx-auto w-full max-w-3xl px-4 ${empty ? "flex flex-1 flex-col pb-6 pt-6" : "space-y-6 py-6"}`}
           >
             {isPrivate && (
               <p
@@ -1815,15 +1827,12 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               </p>
             )}
             {empty && (
-              <div className="vero-rise flex flex-col items-center text-center">
-                <Orb state={sending ? "thinking" : "idle"} className="h-36 w-36 sm:h-52 sm:w-52" />
-                <p className="mt-1 text-xl font-medium text-zinc-400 sm:text-2xl">
+              <div className="vero-rise mt-auto flex flex-col items-center text-center">
+                <Orb state={sending ? "thinking" : "idle"} className="h-28 w-28 sm:h-40 sm:w-40" />
+                <p className="mt-5 text-lg font-medium text-zinc-400 sm:text-xl">
                   {greeting()}, <span className="vero-gradient-text">{user.username}</span>
                 </p>
-                <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white sm:text-4xl">How can I help today?</h1>
-                <p className="mt-3 max-w-md text-sm text-zinc-400">
-                  Ask anything, drop in a file, or start from an idea below. Vero asks before it acts for you.
-                </p>
+                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">How can I help today?</h1>
               </div>
             )}
             {messages.map((m) => (
@@ -2231,7 +2240,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               placeholder={dragOver ? "Drop files to attach them" : researchOn ? "What should Vero research?" : "Ask Vero anything…"}
               className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
             />
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-1">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-1 pb-0.5">
               <button
                 type="button"
                 aria-label="Attach files"
@@ -2252,7 +2261,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
                 >
                   <IconGhost className="h-4 w-4" />
-                  <span className={voice?.stt || research?.available ? "hidden sm:inline" : ""}>Temporary chat</span>
+                  <span className="hidden sm:inline">Temporary</span>
                 </button>
               )}
               {!activeId && empty && privateModel && (
@@ -2342,11 +2351,6 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                   onActivate={() => speakerRef.current?.unlock()}
                 />
               )}
-              <span className="hidden min-w-0 truncate text-[11px] text-zinc-500 md:inline">
-                {enterToSend
-                  ? "Enter to send · Shift+Enter for a new line"
-                  : `${showCombo("Mod+Enter")} to send · Enter for a new line`}
-              </span>
               {sending ? (
                 <button
                   type="button"
@@ -2374,10 +2378,15 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
               )}
             </div>
           </div>
+          <p className="mt-1.5 hidden px-3 text-right text-[11px] text-zinc-500 md:block">
+            {enterToSend
+              ? "Enter to send · Shift+Enter for a new line"
+              : `${showCombo("Mod+Enter")} to send · Enter for a new line`}
+          </p>
         </form>
         {empty && (
-          <div className="mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <ul aria-label="Suggestions" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <ul aria-label="Suggestions" className="mt-3 grid grid-cols-2 gap-2.5 sm:mt-5 sm:grid-cols-4 sm:gap-3">
               {STARTERS.map((st) => (
                 <li key={st.title}>
                   <button
@@ -2386,17 +2395,23 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       setInput(st.prompt);
                       composerRef.current?.focus();
                     }}
-                    className="vero-card flex h-full w-full flex-col items-start gap-1 rounded-2xl p-3 text-left"
+                    className="vero-card flex h-full w-full items-center gap-3 rounded-2xl p-3 text-left sm:flex-col sm:items-start sm:gap-2 sm:p-4"
                   >
-                    <span className="flex items-center gap-2 text-sm font-medium text-zinc-100">
-                      <st.icon className={`h-4 w-4 shrink-0 ${st.tint}`} />
-                      {st.title}
+                    <span
+                      aria-hidden="true"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-violet-300 ring-1 ring-violet-400/20"
+                    >
+                      <st.icon className="h-4.5 w-4.5" />
                     </span>
-                    <span className="text-xs leading-snug text-zinc-400">{st.hint}</span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-zinc-100">{st.title}</span>
+                      <span className="mt-0.5 hidden text-xs leading-snug text-zinc-400 sm:block">{st.hint}</span>
+                    </span>
                   </button>
                 </li>
               ))}
             </ul>
+            <div className="min-h-4 flex-1" />
             <p className="mt-3 text-center text-[11px] text-zinc-500">
               Vero can make mistakes. Check important facts, and look at what a tool will do before you approve it.
             </p>

@@ -55,6 +55,12 @@ export async function openSidebarIfMobile(page: Page) {
   }
 }
 
+/** Presets, Skills and Usage sit behind one "Presets, Skills, Usage" row in the sidebar. */
+export async function showMoreTools(page: Page) {
+  await openSidebarIfMobile(page);
+  const more = page.getByRole("button", { name: "Presets, Skills, Usage" });
+  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+}
 
 /** RFC 6238 TOTP (SHA-1, 6 digits, 30 s) for a base32 secret, at a given step. */
 export function totpAt(secretB32: string, step: number): string {
