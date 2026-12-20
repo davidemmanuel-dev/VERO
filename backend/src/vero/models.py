@@ -1113,3 +1113,56 @@ class UsageEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+class Device(Base):
+    """A PC running the Vero Helper, paired by its owner with a one-time code.
+
+    The helper proves who it is with its own random key; only the key's sha256 is kept.
+    `jobs` are the helper jobs the owner switched on (services/devices.py JOBS); every
+    other job is refused on the server, whatever the model asks. Removing the row cancels
+    the key at once."""
+
+    __tablename__ = "devices"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    jobs: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Apps and websites "open" may start: [{"name": "Spotify", "target": "spotify"}, ...]
+    launch_list: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DevicePairing(Base):
+    """A one-time pairing code (sha256 only), valid for a few minutes."""
+
+    __tablename__ = "device_pairings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class DeviceAction(Base):
+    """One job for one PC, created only after the person approved the tool call.
+    queued -> sent (the helper took it) -> done | failed; or expired if nobody took it."""
+
+    __tablename__ = "device_actions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    job: Mapped[str] = mapped_column(String(24))
+    args: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)
+    result: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -22,6 +22,7 @@ from vero.api import (
     auth,
     chats,
     chief,
+    devices,
     extensions,
     graph,
     integrations,
@@ -58,6 +59,7 @@ from vero.security.headers import SecurityHeadersMiddleware
 from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
 from vero.services import alerts, backup
+from vero.services import devices as devices_svc
 from vero.services import remote_approval as remote_approval_svc
 from vero.services.accounts import issue_setup_token
 from vero.services.audit import audit
@@ -273,6 +275,8 @@ def create_app(
         db, settings, app.state.chat.broker, notify=app.state.notify
     )
     app.state.chat.broker.listeners.append(app.state.remote_approval.on_pending)
+    app.state.device_nudger = devices_svc.ApprovalNudger(db, app.state.notify)
+    app.state.chat.broker.listeners.append(app.state.device_nudger.on_pending)
     app.state.watchers.notifier = app.state.notify
     app.state.meter.on_threshold = _budget_alert(app.state.notify)
     app.state.meter.on_recorded = _spend_alert(app.state.notify, settings)
@@ -283,12 +287,16 @@ def create_app(
     app.state.setup_token = _setup_token(settings, db)
 
     # Order: outermost first. No CORS middleware on purpose: same-origin only.
-    # The Telegram webhook and Twilio's remote-approval callbacks carry no cookies; they're
-    # checked by a secret header and by Twilio's request signature instead.
+    # The Telegram webhook, Twilio's remote-approval callbacks and the Vero Helper carry no
+    # cookies; they're checked by a secret header, Twilio's signature and the device key.
     app.add_middleware(
         CSRFMiddleware,
         allowed_origins=settings.allowed_origins,
-        exempt={telegram.WEBHOOK_PATH, *remote_approval_svc.CALLBACK_PATHS},
+        exempt={
+            telegram.WEBHOOK_PATH,
+            *remote_approval_svc.CALLBACK_PATHS,
+            *devices.CSRF_EXEMPT,
+        },
     )
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
 
@@ -314,6 +322,7 @@ def create_app(
     app.include_router(voice.router)
     app.include_router(notifications.router)
     app.include_router(remote_approval.router)
+    app.include_router(devices.router)
     app.include_router(usage.router)
     app.include_router(security_api.router)
     app.include_router(chief.router)

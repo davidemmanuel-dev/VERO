@@ -24,6 +24,9 @@ from vero.agent.tools.base import ToolSpec
 ActionClass = Literal["read", "write", "run", "send", "delete", "pay", "book"]
 PROTECTED: frozenset[str] = frozenset({"send", "delete", "pay", "book"})
 POLICY_EFFECTS: tuple[str, ...] = ("ask", "deny", "allow")
+# Vero Helper jobs on the person's PCs that may be "always allowed" by the person's own
+# click, but never by a blanket mode ("trusted") or the owner's policy.
+ASK_UNLESS_RULE: frozenset[str] = frozenset({"pc_notify", "pc_media"})
 
 BUILTIN: dict[str, ActionClass] = {
     "email_send": "send",
@@ -106,6 +109,8 @@ def apply(d: Decision, spec: ToolSpec, workspace: Mapping[str, str], *, tainted:
     if cls in PROTECTED:
         # Never "allow" without a click, whoever said so.
         return Decision("ask", "policy", f"{cls} actions always need your approval")
+    if spec.name in ASK_UNLESS_RULE and d.effect == "allow" and d.source == "mode":
+        return Decision("ask", "policy", "jobs on your PCs need your approval")
     if owner == "ask" and d.effect == "allow":
         return Decision("ask", "policy", "the server's tool policy asks for this tool")
     if (
@@ -113,6 +118,7 @@ def apply(d: Decision, spec: ToolSpec, workspace: Mapping[str, str], *, tainted:
         and d.effect == "ask"
         and d.source == "mode"  # never over the person's own ask rules or hooks
         and not (spec.risk == "web" and tainted)
+        and spec.name not in ASK_UNLESS_RULE
     ):
         return Decision("allow", "policy", "allowed by the server's tool policy")
     return d

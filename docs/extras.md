@@ -1,12 +1,13 @@
 # Turning on Vero's extras
 
-There are four extras, and each is optional:
+There are five extras, and each is optional:
 
 | Extra | What it gives you | Needs an account? | Leaves your PC? |
 |---|---|---|---|
 | **Private web search** (SearXNG) | Vero can search the web | No | Search words go to search engines, without an account or cookies |
 | **Local AI** (Ollama) | Private chats and sensitive memories handled on your PC; vector search for notes and files | No | No: the model runs on your PC |
 | **Gmail, Calendar, Drive** | Vero reads mail, drafts replies, sees and books events | Your Google account, through your own OAuth client | Only between Vero and Google |
+| **Voice** (ElevenLabs) | Vero hears you (mic, Call Vero, "Hey Vero") and answers in a voice you pick | An ElevenLabs account and API key | Your recordings and Vero's spoken replies go to ElevenLabs |
 | **Telegram** | Chat with Vero, and get its alerts, on your phone | A Telegram bot (free) | Messages pass through Telegram |
 
 Nothing here opens your PC to the internet:
@@ -17,15 +18,16 @@ Vero still only proposes. Anything that sends, books, deletes or pays waits for 
 
 ## 1. Run the setup script (Windows)
 
-From the folder with `docker-compose.yml`, run:
+The easy way: double-click **`Set Up Extras`** in the Vero folder. It asks about each extra,
+then restarts Vero for you. Or, from the folder with `docker-compose.yml`, run:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup-extras.ps1
 ```
 
 The script:
-- turns on search and local AI;
-- asks whether to set up Telegram and Google now, so you can do sections 3–4 first and run it again later;
+- asks whether to turn on search and local AI (Enter means yes);
+- asks whether to set up voice, Telegram and Google now, so you can do sections 3–4 first and run it again later;
 - adds only the settings `.env` is missing, and leaves your own values alone;
 - keeps a copy of the old `.env` as `.env.backup-<date>`, which git ignores.
 
@@ -33,7 +35,7 @@ Keys are typed into a hidden prompt and written only to `.env`.
 
 To leave out an extra, run the script with `-SkipSearch` or `-SkipLocalAI`. On Linux or macOS, copy the "Extras" block from `.env.example` into `.env` instead.
 
-Then start Vero:
+Then start Vero (`Set Up Extras` does this by itself):
 
 ```powershell
 docker compose up -d --build

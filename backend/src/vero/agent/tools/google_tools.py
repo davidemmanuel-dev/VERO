@@ -287,13 +287,17 @@ CALENDAR_CREATE = ToolSpec(
 
 
 def account_tools(db: Any, user_id: str) -> dict[str, ToolSpec]:
-    """The email and calendar tools this user's connected Google account allows."""
+    """The email and calendar tools this user's connected Google account allows, and the
+    Vero Helper tools of their paired PCs."""
+    from vero.agent.tools.devices import device_tools
     from vero.integrations.google import get_account, services_of
 
     with db.session() as s:
         account = get_account(s, user_id)
         scopes = list(account.scopes or []) if account is not None else []
-    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
+    tools = {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
+    # The Vero Helper jobs this person's paired PCs allow (agent/tools/devices.py).
+    return {**tools, **device_tools(db, user_id)}
 
 
 BY_SERVICE = {

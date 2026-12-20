@@ -23,12 +23,14 @@ from sqlalchemy.orm import Session
 from vero.agent.permissions import MODES, Mode, Rule, evaluate
 from vero.agent.runtime import TOOL_TIMEOUT, Unattended, urls_in
 from vero.agent.tools.base import ToolContext, ToolError, ToolInputError
+from vero.agent.tools.devices import BY_JOB as DEVICE_TOOLS
 from vero.agent.tools.google_tools import BY_SERVICE, account_tools
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
 from vero.config import Settings
 from vero.db import Database
 from vero.models import (
     Conversation,
+    Device,
     FollowUp,
     PendingAction,
     PermissionRule,
@@ -119,7 +121,13 @@ def account_tools_of(db: Session, user_id: str) -> dict[str, Any]:
 
     account = get_account(db, user_id)
     scopes = list(account.scopes or []) if account is not None else []
-    return {t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())}
+    tools: dict[str, Any] = {
+        t.name: t for svc in services_of(scopes) for t in BY_SERVICE.get(svc, ())
+    }
+    devices = db.scalars(select(Device).where(Device.user_id == user_id, Device.paused.is_(False)))
+    for job in {j for d in devices for j in d.jobs}:
+        tools.update({t.name: t for t in DEVICE_TOOLS.get(job, ())})
+    return tools
 
 
 def _event(db: Session, user_id: str, when: dict[str, Any], *, new: bool) -> Schedule:
