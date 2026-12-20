@@ -15,6 +15,11 @@ added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md
 Requires Docker with Compose. New to Vero? [docs/getting-started.md](docs/getting-started.md)
 walks through setup, voice, web search and backups on one page.
 
+**On Windows:** install Docker Desktop, then double-click `Start Vero` in this folder. It
+asks for your Claude key, starts Vero, checks it with `vero doctor`, shows the setup code
+and opens your browser ([details](docs/getting-started.md#on-windows-the-easy-way)).
+`Stop Vero` turns it off.
+
 ```bash
 cp .env.example .env
 # edit .env: set ANTHROPIC_API_KEY=sk-ant-...
