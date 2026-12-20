@@ -239,6 +239,15 @@ export type TelegramStatus = {
   username: string | null;
   paired_at: string | null;
 };
+export type RemoteApprovalStatus = {
+  available: boolean;
+  enabled: boolean;
+  pin_set: boolean;
+  phone_verified: boolean;
+  locked_until: string | null;
+  pin_min: number;
+  pin_max: number;
+};
 export type GoogleService = "email" | "calendar" | "drive";
 export type SyncKind = "obsidian" | "notion" | "drive";
 export type SyncSource = {
@@ -729,6 +738,11 @@ export const api = {
   pairTelegram: () => request<{ code: string; expires_at: string; link: string | null }>("POST", "/api/telegram/pair"),
   unpairTelegram: () => request<void>("DELETE", "/api/telegram"),
   setupTelegram: () => request<{ ok: boolean }>("POST", "/api/telegram/setup"),
+  remoteApproval: () => request<RemoteApprovalStatus>("GET", "/api/remote-approval"),
+  setRemoteApprovalPin: (pin: string, password: string, code?: string) =>
+    request<void>("PUT", "/api/remote-approval/pin", { pin, password, code: code || null }),
+  clearRemoteApprovalPin: () => request<void>("DELETE", "/api/remote-approval/pin"),
+  setRemoteApproval: (enabled: boolean) => request<void>("PUT", "/api/remote-approval", { enabled }),
   syncSources: () => request<SyncOverview>("GET", "/api/sync"),
   addSyncSource: (body: SyncBody) => request<SyncSource>("POST", "/api/sync", body),
   editSyncSource: (id: string, body: { name?: string; interval_minutes?: number; enabled?: boolean }) =>

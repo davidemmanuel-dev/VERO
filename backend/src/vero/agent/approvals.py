@@ -5,11 +5,16 @@ resolve. Nothing the model produces can resolve it."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 Decision = Literal["allow", "deny"]
+
+log = logging.getLogger("vero.approvals")
 
 
 @dataclass
@@ -24,11 +29,15 @@ class Pending:
     # Risky kinds (commands, file writes, outside connections) are never "always allowed".
     once_only: bool = True
     risk: str = "exec"
+    created: float = field(default_factory=time.monotonic, repr=False)
 
 
 class ApprovalBroker:
     def __init__(self) -> None:
         self._pending: dict[str, Pending] = {}
+        # Told about each new pending approval (remote approval schedules a call). They
+        # can only watch: deciding still goes through resolve() with the owner's ids.
+        self.listeners: list[Callable[[Pending], None]] = []
 
     def create(
         self,
@@ -53,6 +62,11 @@ class ApprovalBroker:
             risk=risk,
         )
         self._pending[p.id] = p
+        for listener in list(self.listeners):
+            try:
+                listener(p)
+            except Exception:  # a listener must never break the approval itself
+                log.exception("approval listener failed")
         return p
 
     def get(self, user_id: str, conversation_id: str, approval_id: str) -> Pending | None:
