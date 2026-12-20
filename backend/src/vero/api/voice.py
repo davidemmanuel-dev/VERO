@@ -275,7 +275,10 @@ async def live(ws: WebSocket) -> None:
     v = app.state.voice
     # A WebSocket has no CORS preflight and isn't covered by the CSRF check: only this
     # app's own pages may open one with the user's cookie.
-    if v.live is None or ws.headers.get("origin") != settings.public_origin:
+    if (
+        v.live is None
+        or (ws.headers.get("origin") or "").rstrip("/") not in settings.allowed_origins
+    ):
         await ws.close(code=1008)
         return
     cid = ws.query_params.get("conversation_id") or None

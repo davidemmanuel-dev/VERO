@@ -138,3 +138,43 @@ def test_non_owner_user_can_log_in(owner: TestClient, app: FastAPI) -> None:
     make_user(app, "bob")
     c = login(app, "bob")
     assert c.get("/api/auth/me").json()["role"] == "user"
+
+
+def test_extra_origins_accepted_others_rejected(tmp_path) -> None:
+    from fastapi.testclient import TestClient
+
+    from tests.conftest import BASE, OWNER, SETUP_TOKEN, with_csrf
+    from vero.config import Settings
+    from vero.main import create_app
+
+    s = Settings(
+        data_dir=tmp_path / "data",
+        public_origin=BASE,
+        extra_origins="http://localhost:3000, https://pc.tail1234.ts.net/",  # type: ignore[arg-type]
+        setup_token=SETUP_TOKEN,  # type: ignore[arg-type]
+        enable_fake_provider=True,
+        default_model="fake:echo",
+        anthropic_api_key=None,
+        enable_scheduler=False,
+    )
+    assert s.allowed_origins == {BASE, "http://localhost:3000", "https://pc.tail1234.ts.net"}
+    with TestClient(create_app(s), base_url=BASE) as c:
+        with_csrf(c)
+        assert (
+            c.post("/api/auth/setup", json={**OWNER, "setup_token": SETUP_TOKEN}).status_code == 201
+        )
+        with_csrf(c)
+        for ok in ("http://localhost:3000", "https://pc.tail1234.ts.net", BASE):
+            assert c.post("/api/chats", json={}, headers={"origin": ok}).status_code != 403, ok
+        r = c.post("/api/chats", json={}, headers={"origin": "https://evil.example"})
+        assert r.status_code == 403
+
+
+def test_extra_origins_must_be_origins(tmp_path) -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from vero.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(data_dir=tmp_path, extra_origins="localhost:3000/path")  # type: ignore[arg-type]

@@ -36,8 +36,9 @@ docker compose up --build
    search and backups and prints a fix under every problem (`--live` also tries the
    services). Keys are never printed.
 
-The web UI is published on `127.0.0.1` only. To use Vero from your phone or another
-machine, run it on a server with HTTPS: [docs/deploy.md](docs/deploy.md) walks through
+The web UI is published on `127.0.0.1` only. To use it from your phone for free while it
+runs on your PC, use Tailscale: double-click `Phone Access` ([docs/phone.md](docs/phone.md)).
+To run it on a server with HTTPS instead: [docs/deploy.md](docs/deploy.md) walks through
 a VPS, your domain and `docker-compose.prod.yml`, which adds Caddy with an automatic
 Let's Encrypt certificate. `VERO_PUBLIC_ORIGIN` must be the exact URL you open
 (e.g. `https://vero.example.com`).
@@ -167,7 +168,8 @@ All settings are environment variables (see [.env.example](.env.example)):
 | Variable | Default | Purpose |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | – | Claude API key |
-| `VERO_PUBLIC_ORIGIN` | `http://localhost:3000` | Exact origin users open; used by the CSRF Origin check |
+| `VERO_PUBLIC_ORIGIN` | `http://localhost:3000` | Exact origin users open; used by the CSRF Origin check and in links Vero sends |
+| `VERO_EXTRA_ORIGINS` | – | More exact origins the same Vero is opened at, comma-separated (e.g. `http://localhost:3000` while `VERO_PUBLIC_ORIGIN` is a Tailscale `https://…ts.net` name) |
 | `VERO_DEFAULT_MODEL` | `claude:claude-opus-5-5` | Model for new chats |
 | `VERO_CLAUDE_MODELS` | opus-5-5, sonnet-5-5, haiku-5-5 | Claude models in the picker |
 | `VERO_OPENAI_COMPAT` | `[]` | JSON list of `{name, base_url, models, api_key_env, local}`. `local: true` (only accepted for loopback, private-network or `.local`/`.lan`-style addresses) makes the endpoint usable for Private chats |

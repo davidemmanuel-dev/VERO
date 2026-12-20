@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { api, ApiError, type ShareLink } from "@/lib/api";
 import { usePrefs } from "@/lib/prefs";
 
 /** Make a read-only link to the open chat. The link is shown once: only a hash of its
  * secret is kept, so it can't be shown again (it can be revoked in Settings). */
 export default function ShareDialog({ chatId, title, onClose }: { chatId: string; title: string; onClose: () => void }) {
+  const dialogRef = useDialog(onClose);
   const { get } = usePrefs();
   const scope = get<string>("sharing.links", "off");
   const longest = get<number>("sharing.max_days", 30);
@@ -47,7 +49,7 @@ export default function ShareDialog({ chatId, title, onClose }: { chatId: string
   }
 
   return (
-    <div className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-label="Share chat">
+    <div className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Share chat">
       <div className="vero-sheet w-full max-w-md space-y-3 rounded-t-3xl p-5 sm:rounded-3xl">
         <div className="flex items-start justify-between gap-2">
           <h2 className="font-semibold">Share &ldquo;{title}&rdquo;</h2>

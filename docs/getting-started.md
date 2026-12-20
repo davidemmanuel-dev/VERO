@@ -27,8 +27,9 @@ After that, Vero keeps running whenever Docker Desktop is open. Bookmark
 check that everything is fine, double-click `Start Vero`: it only does what is missing and
 runs `vero doctor` for you.
 
-Vero only listens on your own PC, so your phone can't reach it, and phone approvals and
-remote access need a public address (a server). Everything else works locally.
+Vero only listens on your own PC. To open it on your phone too, for free, double-click
+`Phone Access` ([phone.md](phone.md)). Phone approval calls still need a public address
+(a server). Everything else works locally.
 
 The rest of this page is the same setup typed by hand (Windows PowerShell, macOS or Linux).
 
@@ -149,8 +150,8 @@ the [README](../README.md#backups).
 
 ## Next steps
 
-- Use Vero from your phone: put it behind an HTTPS reverse proxy and set `VERO_PUBLIC_ORIGIN`
-  (see the [README](../README.md#5-minute-quickstart)).
+- Use Vero from your phone: double-click `Phone Access` ([phone.md](phone.md)), or run it on
+  a server ([deploy.md](deploy.md)).
 - Local AI for Private chats, Gmail and Calendar, and Telegram: [docs/extras.md](extras.md).
 - Every setting: [README → Configuration](../README.md#configuration). Security model:
   [SECURITY.md](../SECURITY.md).

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -78,6 +79,10 @@ class Settings(BaseSettings):
 
     # Public origin the browser uses (Next.js). Used for the Origin check.
     public_origin: str = "http://localhost:3000"
+    # More addresses the same Vero is opened at (comma-separated exact origins), e.g.
+    # http://localhost:3000 on the PC while public_origin is its Tailscale https name.
+    # Links Vero sends (notifications, callbacks) always use public_origin.
+    extra_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
     cookie_secure: bool = True
     session_ttl_hours: int = Field(default=24 * 14, ge=1, le=24 * 90)
     # Only trust X-Forwarded-For when the API sits behind our own proxy.
@@ -346,6 +351,28 @@ class Settings(BaseSettings):
         if v is not None and len(v.get_secret_value()) < 16:
             raise ValueError("VERO_BACKUP_KEY must be at least 16 characters")
         return v
+
+    @field_validator("extra_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.split(",")
+        out = []
+        for o in v or []:
+            o = str(o).strip().rstrip("/")
+            if not o:
+                continue
+            if not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+", o):
+                raise ValueError(
+                    f"VERO_EXTRA_ORIGINS: {o!r} is not an origin like https://host[:port]"
+                )
+            out.append(o)
+        return out
+
+    @property
+    def allowed_origins(self) -> set[str]:
+        """Every origin the browser may send: public_origin plus extra_origins."""
+        return {self.public_origin.rstrip("/"), *self.extra_origins}
 
     @field_validator("fetch_deny_domains", mode="before")
     @classmethod

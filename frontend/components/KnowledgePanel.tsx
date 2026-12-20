@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { api, ApiError, uploadFile, type Doc, type KnowledgeBase, type Storage } from "@/lib/api";
 import { IconShield } from "./Icons";
 
@@ -161,16 +162,19 @@ function Documents({ kb, storage, onChanged }: { kb: KnowledgeBase; storage: Sto
 }
 
 export default function KnowledgePanel({ onClose, onChanged }: Props) {
+  const dialogRef = useDialog(onClose);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [storage, setStorage] = useState<Storage | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
     const [list, st] = await Promise.all([api.knowledgeBases(), api.storage()]);
     setKbs(list);
     setStorage(st);
+    setLoaded(true);
   }, []);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -194,7 +198,7 @@ export default function KnowledgePanel({ onClose, onChanged }: Props) {
   const kb = kbs.find((k) => k.id === selected) ?? null;
 
   return (
-    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" role="dialog" aria-label="Knowledge">
+    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Knowledge">
       <div className="max-h-[90%] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">
@@ -228,7 +232,7 @@ export default function KnowledgePanel({ onClose, onChanged }: Props) {
             <p className="text-sm text-zinc-500">
               Upload documents so Vero can answer from them and cite the passages it used. Group them into
               knowledge bases; a preset can be limited to some of them.
-              {storage && !storage.vector_search && " Search is by keywords (no embedding service is configured)."}
+              {storage && !storage.vector_search && " Vero finds passages by matching your words (smarter search by meaning isn't set up on this server)."}
             </p>
             <form onSubmit={create} className="flex gap-2" aria-label="New knowledge base">
               <input
@@ -243,7 +247,9 @@ export default function KnowledgePanel({ onClose, onChanged }: Props) {
                 Create
               </button>
             </form>
-            {kbs.length === 0 ? (
+            {!loaded ? (
+              !error && <p className="text-sm text-zinc-500">Loading…</p>
+            ) : kbs.length === 0 ? (
               <p className="text-sm text-zinc-500">No knowledge bases yet.</p>
             ) : (
               <ul aria-label="Knowledge bases" className="divide-y divide-zinc-200 dark:divide-zinc-800">

@@ -58,6 +58,7 @@ import PresetsPanel from "./PresetsPanel";
 import SettingsPanel from "./SettingsPanel";
 import { NotificationsBell, refreshNotifications } from "./Notifications";
 import ShareDialog from "./ShareDialog";
+import DialogRoot from "./DialogRoot";
 import { comboOf, DEFAULT_SHORTCUTS, showCombo, usePrefs } from "@/lib/prefs";
 import SkillsPanel from "./SkillsPanel";
 import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
@@ -399,6 +400,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  // On a phone the chat list is a drawer: Escape closes it, as it does a dialog.
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      setSidebarOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sidebarOpen]);
   const prefs = usePrefs();
   const enterToSend = prefs.get("chat.enter_to_send", true);
   // Voice mode: what the server offers, and the speaker that reads replies aloud.
@@ -954,7 +965,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     });
     setActiveId(chat.id);
     setActive(chat);
-    void loadChats();
+    void loadChats().catch(() => undefined);
     return chat.id;
   }
 
@@ -1722,7 +1733,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </select>
           </span>
           {active && (
-            <span className="text-xs tabular-nums text-zinc-500" title="Cost of this chat" data-testid="chat-cost">
+            <span className="hidden text-xs tabular-nums text-zinc-500 sm:inline" title="Cost of this chat" data-testid="chat-cost">
               {money(active.total_cost_usd)}
             </span>
           )}
@@ -2447,7 +2458,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
           onClose={() => {
             setTasksOpen(false);
             void loadActions();
-            void loadChats();
+            void loadChats().catch(() => undefined);
           }}
           onChanged={() => {
             void loadActions();
@@ -2457,10 +2468,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         />
       )}
       {passage && (
-        <div
+        <DialogRoot
           className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center"
-          role="dialog"
-          aria-label="Source passage"
+          label="Source passage"
+          onClose={() => setPassage(null)}
         >
           <div className="vero-sheet max-h-[85%] w-full max-w-xl overflow-y-auto rounded-t-3xl p-5 sm:rounded-3xl">
             <div className="mb-3 flex items-start justify-between gap-2">
@@ -2478,7 +2489,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </div>
             <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">{passage.text}</p>
           </div>
-        </div>
+        </DialogRoot>
       )}
       {wakeOn && wakeListening && !call.open && (
         <div
@@ -2523,7 +2534,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
         <ShareDialog chatId={active.id} title={active.title} onClose={() => setShareOpen(false)} />
       )}
       {helpOpen && (
-        <div className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-label="Keyboard shortcuts">
+        <DialogRoot
+          className="vero-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center"
+          label="Keyboard shortcuts"
+          onClose={() => setHelpOpen(false)}
+        >
           <div className="vero-sheet w-full max-w-sm space-y-3 rounded-t-3xl p-5 sm:rounded-3xl">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">Keyboard shortcuts</h2>
@@ -2553,7 +2568,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </ul>
             <p className="text-xs text-zinc-500">Change them in Settings, Keyboard.</p>
           </div>
-        </div>
+        </DialogRoot>
       )}
       {settingsOpen && (
         <SettingsPanel user={user} onClose={() => setSettingsOpen(false)} onAccountDeleted={onAccountDeleted} />

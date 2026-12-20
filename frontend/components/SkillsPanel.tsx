@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { api, type Skill, type SkillInput, type SkillList } from "@/lib/api";
 import { errText } from "./KnowledgePanel";
 
@@ -240,6 +241,7 @@ function SkillRow({ skill, onChanged }: { skill: Skill; onChanged: () => void })
 type Props = { onClose: () => void; onChanged?: () => void };
 
 export default function SkillsPanel({ onClose, onChanged }: Props) {
+  const dialogRef = useDialog(onClose);
   const [data, setData] = useState<SkillList | null>(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -261,7 +263,9 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
   return (
     <div
       className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center"
+      ref={dialogRef}
       role="dialog"
+      aria-modal="true"
       aria-label="Skills"
     >
       <div className="max-h-[90%] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
@@ -346,7 +350,9 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
               </section>
             )}
           </>
-        ) : null}
+        ) : (
+          !error && <p className="text-sm text-zinc-500">Loading…</p>
+        )}
       </div>
     </div>
   );
