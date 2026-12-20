@@ -16,6 +16,7 @@ from vero.models import (
     AuditLog,
     Chunk,
     Conversation,
+    Device,
     Document,
     FollowUp,
     Goal,
@@ -253,6 +254,16 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             for g in goals
         ],
         "voice_words": [{"heard": w.heard, "meant": w.meant} for w in voice_words],
+        # Paired PCs (Vero Helper), without their keys.
+        "devices": [
+            {
+                "name": d.name,
+                "jobs": d.jobs,
+                "launch_list": d.launch_list,
+                "created_at": _iso(d.created_at),
+            }
+            for d in db.scalars(select(Device).where(Device.user_id == user.id))
+        ],
         "urgent_calls": (
             {
                 "phone": prefs.phone,

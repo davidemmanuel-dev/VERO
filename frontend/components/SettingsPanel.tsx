@@ -23,6 +23,7 @@ import { Preferences, Provenance, ShareLinks, Shortcuts, Workspace } from "./Pre
 import { usePrefs } from "@/lib/prefs";
 import { SyncSources } from "./SyncSettings";
 import { TelegramAccount } from "./TelegramSettings";
+import { DevicesSettings } from "./DevicesSettings";
 import { RemoteApprovalSettings } from "./RemoteApprovalSettings";
 import { NotificationSettingsForm } from "./Notifications";
 import { AuditLogView, ConnectionsList, ToolPolicy } from "./SecurityCenter";
@@ -716,6 +717,9 @@ export default function SettingsPanel({ user, onClose, onAccountDeleted }: Props
             </Section>
             <Section title="Approve by phone">
               <RemoteApprovalSettings needsCode={account.totp_enabled} />
+            </Section>
+            <Section title="Devices">
+              <DevicesSettings />
             </Section>
             <Section title="Audit log">
               <AuditLogView />

@@ -1263,6 +1263,27 @@ shell tools. Vero disables all of that explicitly:
     `test_email_needs_a_code`, `test_email_codes_are_limited`, `test_telegram_channel`,
     `test_failing_channels_give_up_after_five_tries`. E2E (`e2e/notifications.spec.ts`).
 
+### T11. The Vero Helper (jobs on the person's own PCs)
+
+- *Threat:* the model, prompt-injected content or a stolen key makes a PC do something the
+  person didn't want; a helper is tricked into reading secrets; an old request runs later.
+- *Controls:* see [docs/helper.md](docs/helper.md). Pairing needs a single-use code from the
+  signed-in person's Settings (10 minutes, rate-limited by IP, sha256 only). Each PC gets a
+  random `vh_` key (sha256 only on the server; DPAPI on the PC); removing the PC or
+  *Disconnect all* cancels it. Six fixed jobs, all but "notify" off per PC; the server
+  refuses a job that is off or a paused PC, and the helper refuses anything else. Tools are
+  offered only for jobs that are on (`agent/tools/devices.py`) and go through the normal
+  approval path: `pc_open`, `pc_lock`, `pc_screenshot` and the file tools are `always_ask`
+  (protected: never "always allowed", queued in unattended runs). `pc_open` starts only a
+  target from the person's own list (https or an app name/path; no `file:`, `javascript:`,
+  shares or arguments). File paths are checked on the server and again on the PC: relative,
+  inside `Documents\Vero`, no `..`, drives, streams, reparse points or secret-like names.
+  Screenshots stay on the PC. Jobs expire after 60 seconds. The helper's two POSTs are
+  exempt from CSRF by exact path and authenticated by the key; plain http is refused except
+  on localhost. Every pairing, change, job and result is audited.
+- *Tests (`tests/test_devices.py`):* pairing (single use, expiry), keys, other users,
+  launch-list and path validation, job switches, policy, expiry, the approval nudge.
+
 ## Known gaps (as of M7)
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
   converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude
