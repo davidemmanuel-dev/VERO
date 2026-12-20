@@ -1,5 +1,6 @@
 """Command line: `vero` runs the server; `vero backup`, `vero verify` and `vero restore` manage
-encrypted backups; `vero voicecheck` tries the voice services and the AI.
+encrypted backups; `vero doctor` checks the setup and says how to fix it; `vero voicecheck`
+tries the voice services and the AI.
 
 The backup passphrase is read from VERO_BACKUP_KEY only, never from an
 argument, so it doesn't show in the process list or shell history."""
@@ -38,6 +39,17 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("restore", help="restore a backup into a new or empty folder")
     r.add_argument("archive", type=Path)
     r.add_argument("--to", type=Path, required=True, help="the new data folder")
+    d = sub.add_parser("doctor", help="check keys, voice, search and backups, and say what to fix")
+    d.add_argument(
+        "--live",
+        action="store_true",
+        help="also try the services: Anthropic, one web search, decrypt the newest backup",
+    )
+    d.add_argument(
+        "--env-file",
+        type=Path,
+        help="read settings from this .env file too (to check before the first start)",
+    )
     c = sub.add_parser("voicecheck", help="try the voice services and the AI, with timings")
     c.add_argument("--model", help="the chat model to try (default VERO_DEFAULT_MODEL)")
     c.add_argument("--name", default="Jordan", help="the name Vero calls you in the test")
@@ -46,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in (None, "serve"):
         serve()
         return 0
+    if args.command == "doctor":
+        from vero import doctor
+
+        return doctor.run(live=args.live, env_file=args.env_file)
     if args.command == "voicecheck":
         from vero.voicecheck import run
 

@@ -12,7 +12,8 @@ added as a plain chat model. Built security-first: see [SECURITY.md](SECURITY.md
 
 ## 5-minute quickstart
 
-Requires Docker with Compose.
+Requires Docker with Compose. New to Vero? [docs/getting-started.md](docs/getting-started.md)
+walks through setup, voice, web search and backups on one page.
 
 ```bash
 cp .env.example .env
@@ -26,6 +27,9 @@ docker compose up --build
 3. Create the owner account and start chatting.
 4. Optional: in **Settings**, turn on two-factor sign-in, and invite other people with
    single-use invite links.
+5. Check the setup: `docker compose exec api vero doctor` looks at the keys, voice, web
+   search and backups and prints a fix under every problem (`--live` also tries the
+   services). Keys are never printed.
 
 The web UI is published on `127.0.0.1` only. To use Vero from your phone or another
 machine, put it behind an HTTPS reverse proxy (e.g. Caddy) and set
