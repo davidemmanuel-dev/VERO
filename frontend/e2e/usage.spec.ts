@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSidebarIfMobile, showMoreTools, signIn } from "./helpers";
+import { openSidebarIfMobile, signIn } from "./helpers";
 
 test("usage: Auto mode routes a message, the dashboard counts it", async ({ page }) => {
   await signIn(page, "owner");
@@ -24,7 +24,7 @@ test("usage: Auto mode routes a message, the dashboard counts it", async ({ page
   await expect(page.locator('article[data-role="assistant"]').last()).toHaveAttribute("data-status", "complete");
 
   // The dashboard: the calls are counted per feature and model, the route is listed.
-  await showMoreTools(page);
+  await openSidebarIfMobile(page);
   await page.getByRole("button", { name: "Usage and cost" }).click();
   const panel = page.getByRole("dialog", { name: "Usage and cost" });
   await expect(panel.getByRole("heading", { name: "Usage and cost" })).toBeVisible();

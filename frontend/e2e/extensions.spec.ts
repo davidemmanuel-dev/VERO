@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { openSidebarIfMobile, showMoreTools, signIn } from "./helpers";
+import { openSidebarIfMobile, signIn } from "./helpers";
 
 test("skills: create one, pick it with /, and Vero can read it", async ({ page }) => {
   await signIn(page, "owner");
   const name = `report-${Date.now().toString(36)}`;
-  await showMoreTools(page);
+  await openSidebarIfMobile(page);
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Skills" });
   await panel.getByRole("button", { name: "New skill" }).click();
@@ -97,7 +97,7 @@ test("connection prompt: the owner approves it, then a person starts it with /",
   await settings.getByRole("button", { name: "Close settings" }).click();
 
   // It is listed under Skills, with how to use it.
-  await showMoreTools(page);
+  await openSidebarIfMobile(page);
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Skills" });
   const row = panel.locator('[data-testid="skill"][data-name="demo-greeting"]');

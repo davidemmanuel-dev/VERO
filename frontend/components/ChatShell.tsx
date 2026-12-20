@@ -136,16 +136,7 @@ function SideHeading({ children }: { children: ReactNode }) {
   );
 }
 
-function SideGroup({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section aria-label={label} className="mb-3">
-      <SideHeading>{label}</SideHeading>
-      <div className="space-y-0.5">{children}</div>
-    </section>
-  );
-}
-
-function SideLink({
+function RailButton({
   icon: Icon,
   label,
   count = 0,
@@ -162,15 +153,15 @@ function SideLink({
     <button
       type="button"
       onClick={onClick}
-      aria-label={aria}
-      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white"
+      aria-label={aria ?? label}
+      title={aria ?? label}
+      className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-zinc-400 transition hover:bg-white/[0.07] hover:text-white"
     >
-      <Icon className="h-4.5 w-4.5 shrink-0 text-zinc-400" />
-      {label}
+      <Icon className="h-5 w-5" />
       {count > 0 && (
         <span
           aria-hidden="true"
-          className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-400/15 px-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30"
+          className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-semibold leading-none text-amber-950"
         >
           {count}
         </span>
@@ -404,7 +395,6 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -1447,222 +1437,192 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
     <div className="flex h-full">
       {/* Sidebar: a drawer on phones, fixed column on desktop */}
       <aside
-        className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-white/5 bg-[#080b1a]/95 backdrop-blur-xl transition-transform md:static md:translate-x-0 md:bg-white/[0.02] ${
+        className={`fixed inset-y-0 left-0 z-30 flex transition-transform md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
         aria-label="Chats"
         data-open={sidebarOpen}
       >
-        <div className="flex items-center gap-3 px-4 pb-3 pt-4">
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#0b0e1c] shadow-[0_0_24px_-6px_rgba(124,58,237,0.8)] ring-1 ring-white/10">
+        {/* Icon rail: new chat, every panel, settings and the account */}
+        <div className="flex w-[76px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-white/[0.06] bg-[#05060f]/90 py-4 backdrop-blur-xl md:bg-[#05060f]/40">
+          <span
+            className="mb-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#0b0e1c] shadow-[0_0_30px_-6px_rgba(124,58,237,0.9)] ring-1 ring-white/10"
+            title="Vero"
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/vero-mark.png" alt="" className="h-5 w-5 object-contain" />
+            <img src="/vero-mark.png" alt="Vero" className="h-5.5 w-5.5 object-contain" />
           </span>
-          <div className="text-lg font-semibold tracking-[0.18em]">VERO</div>
-        </div>
-
-        <div className="space-y-2 px-3">
           <button
             onClick={newChat}
+            aria-label="New chat"
             aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
             title="New chat (Ctrl+Shift+O)"
-            className="vero-primary flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold"
+            className="vero-primary mb-2 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
           >
-            <IconPlus className="h-4 w-4" />
-            New chat
-            <kbd aria-hidden="true" className="ml-auto hidden rounded-md bg-white/15 px-1.5 font-mono text-[10px] font-normal text-white/80 md:inline">
-              Ctrl ⇧ O
-            </kbd>
+            <IconPlus className="h-5 w-5" />
           </button>
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 transition focus-within:border-violet-400/60">
-            <IconSearch className="h-4 w-4 shrink-0 text-zinc-500" />
-            <input
-              type="search"
-              ref={searchRef}
-              placeholder="Search chats"
-              aria-keyshortcuts="Control+K Meta+K"
-              aria-label="Search chats"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none placeholder:text-zinc-500"
-            />
-            <kbd className="hidden rounded-md border border-white/10 px-1.5 font-mono text-[10px] text-zinc-500 md:inline">Ctrl K</kbd>
-          </div>
+          <RailButton
+            icon={IconSpark}
+            label="Today"
+            count={suggestionCount}
+            aria={suggestionCount ? `Today, ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"}` : "Today"}
+            onClick={() => openPanel(setTodayOpen)}
+          />
+          <RailButton
+            icon={IconClock}
+            label="Scheduled tasks"
+            count={actionsWaiting}
+            aria={actionsWaiting ? `Scheduled tasks, ${actionsWaiting} to approve` : "Scheduled tasks"}
+            onClick={() => openPanel(setTasksOpen)}
+          />
+          <RailButton
+            icon={IconEye}
+            label="Watchers"
+            count={watchNews}
+            aria={watchNews ? `Watchers, ${watchNews} new` : "Watchers"}
+            onClick={() => openPanel(setWatchersOpen)}
+          />
+          <span aria-hidden="true" className="my-1.5 h-px w-8 shrink-0 bg-white/10" />
+          <RailButton
+            icon={IconSpark}
+            label="Memory"
+            count={toReview.length}
+            aria={toReview.length ? `Memory, ${toReview.length} to review` : "Memory"}
+            onClick={() => openPanel(setMemoryOpen)}
+          />
+          <RailButton icon={IconBook} label="Knowledge" onClick={() => openPanel(setKnowledgeOpen)} />
+          <RailButton
+            icon={IconGraph}
+            label="Knowledge graph"
+            count={graphToReview}
+            aria={graphToReview ? `Knowledge graph, ${graphToReview} to review` : "Knowledge graph"}
+            onClick={() => openPanel(setGraphOpen)}
+          />
+          <span aria-hidden="true" className="my-1.5 h-px w-8 shrink-0 bg-white/10" />
+          <RailButton icon={IconSliders} label="Presets" onClick={() => openPanel(setPresetsOpen)} />
+          <RailButton icon={IconWand} label="Skills" onClick={() => openPanel(setSkillsOpen)} />
+          <RailButton icon={IconChart} label="Usage and cost" onClick={() => openPanel(setUsageOpen)} />
+          <span className="min-h-3 flex-1" />
+          <RailButton icon={IconGear} label="Settings" onClick={() => openPanel(setSettingsOpen)} />
+          <RailButton icon={IconLogout} label="Sign out" onClick={onLogout} />
+          <span
+            className="vero-gradient mt-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
+            title={`${user.username} (${user.role})`}
+          >
+            <span aria-hidden="true">{initial}</span>
+            <span className="sr-only">
+              Signed in as {user.username}, {user.role}
+            </span>
+          </span>
         </div>
 
-        <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
-          {!hits && (
-            <>
-              <SideGroup label="Your day">
-                <SideLink
-                  icon={IconSpark}
-                  label="Today"
-                  count={suggestionCount}
-                  aria={suggestionCount ? `Today, ${suggestionCount} suggestion${suggestionCount === 1 ? "" : "s"}` : "Today"}
-                  onClick={() => openPanel(setTodayOpen)}
-                />
-                <SideLink
-                  icon={IconClock}
-                  label="Scheduled tasks"
-                  count={actionsWaiting}
-                  aria={actionsWaiting ? `Scheduled tasks, ${actionsWaiting} to approve` : "Scheduled tasks"}
-                  onClick={() => openPanel(setTasksOpen)}
-                />
-                <SideLink
-                  icon={IconEye}
-                  label="Watchers"
-                  count={watchNews}
-                  aria={watchNews ? `Watchers, ${watchNews} new` : "Watchers"}
-                  onClick={() => openPanel(setWatchersOpen)}
-                />
-              </SideGroup>
-              <SideGroup label="What Vero knows">
-                <SideLink
-                  icon={IconSpark}
-                  label="Memory"
-                  count={toReview.length}
-                  aria={toReview.length ? `Memory, ${toReview.length} to review` : "Memory"}
-                  onClick={() => openPanel(setMemoryOpen)}
-                />
-                <SideLink icon={IconBook} label="Knowledge" onClick={() => openPanel(setKnowledgeOpen)} />
-                <SideLink
-                  icon={IconGraph}
-                  label="Knowledge graph"
-                  count={graphToReview}
-                  aria={graphToReview ? `Knowledge graph, ${graphToReview} to review` : "Knowledge graph"}
-                  onClick={() => openPanel(setGraphOpen)}
-                />
-                <button
-                  type="button"
-                  aria-expanded={moreOpen}
-                  aria-controls="sidebar-more"
-                  onClick={() => setMoreOpen((o) => !o)}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-zinc-400 transition hover:bg-white/5 hover:text-white"
-                >
-                  <span className={`flex h-4.5 w-4.5 items-center justify-center transition-transform ${moreOpen ? "rotate-90" : ""}`}>
-                    <IconChevron />
-                  </span>
-                  Presets, Skills, Usage
-                </button>
-                {moreOpen && (
-                  <div id="sidebar-more" className="space-y-0.5">
-                    <SideLink icon={IconSliders} label="Presets" onClick={() => openPanel(setPresetsOpen)} />
-                    <SideLink icon={IconWand} label="Skills" onClick={() => openPanel(setSkillsOpen)} />
-                    <SideLink icon={IconChart} label="Usage and cost" onClick={() => openPanel(setUsageOpen)} />
-                  </div>
-                )}
-              </SideGroup>
-            </>
-          )}
-        <nav aria-label="Chat history" className="mt-3">
-          {hits ? (
-            <>
-              <SideHeading>Results</SideHeading>
-              <ul aria-label="Search results" className="space-y-0.5">
-                {hits.length === 0 && <li className="px-3 py-2 text-sm text-zinc-500">No matches</li>}
-                {hits.map((h) => (
-                  <li key={`${h.conversation_id}-${h.message_id ?? "t"}`}>
-                    <button
-                      onClick={() => void openChat(h.conversation_id)}
-                      className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-white/5"
-                    >
-                      <div className="truncate text-sm font-medium">{h.title}</div>
-                      <div className="truncate text-xs text-zinc-500">{h.snippet}</div>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <ul aria-label="Chat list" className="space-y-3">
-              {chats.length === 0 && (
-                <li>
-                  <SideHeading>Recent</SideHeading>
-                  <p className="px-3 py-1 text-sm text-zinc-500">Your chats will appear here.</p>
-                </li>
-              )}
-              {chatGroups(chats).map((g) => (
-                <li key={g.label}>
-                  <SideHeading>{g.label}</SideHeading>
-                  <ul className="space-y-0.5">
-                    {g.chats.map((c) => (
-                      <li key={c.id} className="group relative flex items-center gap-0.5">
+        {/* Chat panel: search and the chat history */}
+        <div className="flex w-64 flex-col bg-[#070917]/95 backdrop-blur-xl md:bg-transparent md:backdrop-blur-none">
+          <div className="px-3 pb-2 pt-4">
+            <div className="flex items-center gap-2 rounded-xl bg-white/[0.05] px-3 ring-1 ring-white/[0.06] transition focus-within:ring-violet-400/60">
+              <IconSearch className="h-4 w-4 shrink-0 text-zinc-500" />
+              <input
+                type="search"
+                ref={searchRef}
+                placeholder="Search chats"
+                aria-keyshortcuts="Control+K Meta+K"
+                aria-label="Search chats"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-zinc-500"
+              />
+              <kbd className="hidden rounded-md border border-white/10 px-1.5 font-mono text-[10px] text-zinc-500 md:inline">Ctrl K</kbd>
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto px-2 pb-3">
+            <nav aria-label="Chat history" className="mt-1">
+              {hits ? (
+                <>
+                  <SideHeading>Results</SideHeading>
+                  <ul aria-label="Search results" className="space-y-0.5">
+                    {hits.length === 0 && <li className="px-3 py-2 text-sm text-zinc-500">No matches</li>}
+                    {hits.map((h) => (
+                      <li key={`${h.conversation_id}-${h.message_id ?? "t"}`}>
                         <button
-                          onClick={() => void openChat(c.id)}
-                          aria-current={c.id === activeId ? "page" : undefined}
-                          className={`min-w-0 flex-1 truncate rounded-xl px-3 py-2 text-left text-sm transition ${
-                            c.id === activeId
-                              ? "bg-white/[0.07] font-medium text-white shadow-[inset_2px_0_0_0_#8b5cf6]"
-                              : "text-zinc-300 hover:bg-white/5 hover:text-white"
-                          }`}
+                          onClick={() => void openChat(h.conversation_id)}
+                          className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-white/5"
                         >
-                          {c.private && (
-                            <>
-                              <IconShield className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-emerald-300" />
-                              <span className="sr-only">Private: </span>
-                            </>
-                          )}
-                          {c.title}
-                        </button>
-                        <button
-                          aria-label={`Rename ${c.title}`}
-                          onClick={() => void renameChat(c)}
-                          className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-white/5 hover:text-zinc-100 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                        >
-                          <IconPencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          aria-label={`Delete ${c.title}`}
-                          onClick={() => void deleteChat(c)}
-                          className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-red-500/10 hover:text-red-300 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-                        >
-                          <IconTrash className="h-3.5 w-3.5" />
+                          <div className="truncate text-sm font-medium">{h.title}</div>
+                          <div className="truncate text-xs text-zinc-500">{h.snippet}</div>
                         </button>
                       </li>
                     ))}
                   </ul>
-                </li>
-              ))}
-            </ul>
-          )}
-        </nav>
-        </div>
-        <div className="flex items-center gap-2 border-t border-white/5 p-3">
-          <span
-            aria-hidden="true"
-            className="vero-gradient flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
-          >
-            {initial}
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{user.username}</span>
-            <span className="block text-xs capitalize text-zinc-500">{user.role}</span>
-          </span>
-          <button
-            onClick={() => {
-              setSidebarOpen(false);
-              setSettingsOpen(true);
-            }}
-            aria-label="Settings"
-            title="Settings"
-            className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white"
-          >
-            <IconGear className="h-5 w-5" />
-          </button>
-          <button
-            onClick={onLogout}
-            aria-label="Sign out"
-            title="Sign out"
-            className="rounded-xl p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white"
-          >
-            <IconLogout className="h-5 w-5" />
-          </button>
+                </>
+              ) : (
+                <ul aria-label="Chat list" className="space-y-3">
+                  {chats.length === 0 && (
+                    <li>
+                      <SideHeading>Recent</SideHeading>
+                      <p className="px-3 py-1 text-sm text-zinc-500">Your chats will appear here.</p>
+                    </li>
+                  )}
+                  {chatGroups(chats).map((g) => (
+                    <li key={g.label}>
+                      <SideHeading>{g.label}</SideHeading>
+                      <ul className="space-y-0.5">
+                        {g.chats.map((c) => (
+                          <li key={c.id} className="group relative flex items-center gap-0.5">
+                            <button
+                              onClick={() => void openChat(c.id)}
+                              aria-current={c.id === activeId ? "page" : undefined}
+                              className={`min-w-0 flex-1 truncate rounded-xl px-3 py-2 text-left text-sm transition ${
+                                c.id === activeId
+                                  ? "bg-white/[0.07] font-medium text-white shadow-[inset_2px_0_0_0_#8b5cf6]"
+                                  : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                              }`}
+                            >
+                              {c.private && (
+                                <>
+                                  <IconShield className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-emerald-300" />
+                                  <span className="sr-only">Private: </span>
+                                </>
+                              )}
+                              {c.title}
+                            </button>
+                            <button
+                              aria-label={`Rename ${c.title}`}
+                              onClick={() => void renameChat(c)}
+                              className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-white/5 hover:text-zinc-100 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                            >
+                              <IconPencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              aria-label={`Delete ${c.title}`}
+                              onClick={() => void deleteChat(c)}
+                              className="rounded-lg p-1.5 text-zinc-500 opacity-70 transition hover:bg-red-500/10 hover:text-red-300 hover:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                            >
+                              <IconTrash className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </nav>
+          </div>
         </div>
       </aside>
       {sidebarOpen && <div className="vero-backdrop fixed inset-0 z-20 md:hidden" onClick={() => setSidebarOpen(false)} />}
 
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="relative z-20 flex items-center gap-2 border-b border-white/5 bg-[#060814]/40 px-3 py-2 backdrop-blur-xl">
+      <main className="relative isolate flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Aurora: soft coloured light behind the page, brightest on the start screen */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-0 -z-10 overflow-hidden transition-opacity duration-700 ${empty ? "opacity-100" : "opacity-40"}`}
+        >
+          <div className="absolute -top-56 left-[15%] h-[500px] w-[700px] rounded-full bg-indigo-600/50 blur-[90px]" />
+          <div className="absolute -right-32 top-32 h-[500px] w-[600px] rounded-full bg-violet-600/35 blur-[90px]" />
+          <div className="absolute -bottom-64 left-[5%] h-[400px] w-[500px] rounded-full bg-cyan-600/25 blur-[90px]" />
+        </div>
+        <header className="relative z-20 flex items-center gap-2 px-3 py-3 sm:px-5">
           <button
             className="relative rounded-xl p-2 text-zinc-300 hover:bg-white/5 md:hidden"
             aria-label="Open chats"
@@ -1828,11 +1788,16 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             )}
             {empty && (
               <div className="vero-rise mt-auto flex flex-col items-center text-center">
-                <Orb state={sending ? "thinking" : "idle"} className="h-28 w-28 sm:h-40 sm:w-40" />
-                <p className="mt-5 text-lg font-medium text-zinc-400 sm:text-xl">
+                <Orb
+                  state={sending ? "thinking" : "idle"}
+                  className="h-44 w-44 drop-shadow-[0_0_60px_rgba(124,58,237,0.55)] sm:h-64 sm:w-64"
+                />
+                <p className="mt-2 text-lg text-zinc-400 sm:text-xl">
                   {greeting()}, <span className="vero-gradient-text">{user.username}</span>
                 </p>
-                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">How can I help today?</h1>
+                <h1 className="mt-1.5 text-[2rem] font-semibold leading-tight tracking-tight text-white sm:text-5xl">
+                  How can I help today?
+                </h1>
               </div>
             )}
             {messages.map((m) => (
@@ -2170,7 +2135,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             </ul>
           )}
           <div
-            className={`vero-composer relative rounded-[1.6rem] p-2 ${dragOver ? "border-violet-400! ring-4 ring-violet-500/25" : ""}`}
+            className={`vero-composer relative rounded-[1.75rem] p-1.5 ${dragOver ? "border-violet-400! ring-4 ring-violet-500/25" : ""}`}
           >
             <input
               ref={fileRef}
@@ -2212,181 +2177,179 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                 ))}
               </ul>
             )}
-            <textarea
-              ref={composerRef}
-              aria-label="Message"
-              aria-keyshortcuts="/"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={slashOptions.length > 0}
-              aria-controls={slashOptions.length > 0 ? "slash-skills" : undefined}
-              aria-activedescendant={
-                slashOptions.length > 0 ? `slash-skill-${slashOptions[slashActive].name}` : undefined
-              }
-              rows={1}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                setSlashIndex(0);
-              }}
-              onKeyDown={onKeyDown}
-              onPaste={(e) => {
-                // Pasted screenshots and copied files are attached; pasted text stays text.
-                const files = Array.from(e.clipboardData.files);
-                if (!files.length) return;
-                e.preventDefault();
-                void attachFiles(files.map(namePasted));
-              }}
-              placeholder={dragOver ? "Drop files to attach them" : researchOn ? "What should Vero research?" : "Ask Vero anything…"}
-              className="block max-h-48 min-h-11 w-full resize-none bg-transparent px-3 pb-1 pt-2.5 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500"
-            />
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-1 pb-0.5">
-              <button
-                type="button"
-                aria-label="Attach files"
-                title="Attach files or images"
-                onClick={() => fileRef.current?.click()}
-                className="vero-chip inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm text-zinc-300"
-              >
-                <IconClip className="h-4 w-4" />
-                <span className="hidden sm:inline">Attach</span>
-              </button>
-              {!activeId && empty && (
-                <button
-                  type="button"
-                  aria-pressed={temporary}
-                  onClick={() => setTemporary((t) => !t)}
-                  aria-label="Temporary chat"
-                  title="A chat that doesn't use memory, isn't kept in your history and is erased after a day"
-                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
-                >
-                  <IconGhost className="h-4 w-4" />
-                  <span className="hidden sm:inline">Temporary</span>
-                </button>
-              )}
-              {!activeId && empty && privateModel && (
-                <button
-                  type="button"
-                  aria-pressed={privateNew}
-                  onClick={() => togglePrivate()}
-                  aria-label="Private chat"
-                  title={`Answered only by ${modelLabel(privateModel)} on your server: no cloud model, web, tools, connections or memory`}
-                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
-                >
-                  <IconShield className="h-4 w-4" />
-                  <span className="hidden sm:inline">Private</span>
-                </button>
-              )}
-              <select
-                aria-label="Thinking mode"
-                value={chatMode}
-                disabled={sending}
-                onChange={(e) => void changeMode(e.target.value as ThinkingMode)}
-                title={MODES.find((x) => x.id === chatMode)?.hint}
-                className="vero-chip h-9 rounded-full bg-transparent px-3 text-sm text-zinc-300"
-              >
-                {MODES.map((x) => (
-                  <option key={x.id} value={x.id} className="bg-zinc-900">
-                    {x.label}
-                  </option>
-                ))}
-              </select>
-              {research?.available && !isPrivate && (
-                <button
-                  type="button"
-                  aria-pressed={researchOn}
-                  onClick={() => setResearchOn((r) => !r)}
-                  aria-label="Research"
-                  title={`Deep Research: Vero splits your question into up to ${research.max_questions} parts, reads up to ${research.max_sources} sources${research.web ? " on the web and" : ""} in your documents, checks the quotes, and writes a report with citations (saved to your notes). Costs up to $${research.max_budget_usd.toFixed(2)}.`}
-                  className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
-                >
-                  <IconGlobe className="h-4 w-4" />
-                  <span className="hidden sm:inline">Research</span>
-                </button>
-              )}
-              <span className="flex-1" />
-              {voice?.stt && voice.tts !== "off" && !isPrivate && (
-                <button
-                  type="button"
-                  onClick={startCall}
-                  aria-label="Call Vero"
-                  title="Call Vero: a hands-free voice call in this chat. Talk, pause, and Vero answers aloud."
-                  className="vero-chip inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300"
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-4 w-4">
-                    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />
-                  </svg>
-                </button>
-              )}
-              {wakeAvailable && (
-                <button
-                  type="button"
-                  aria-pressed={wakeOn}
-                  onClick={() => toggleWake(!wakeOn)}
-                  aria-label="Hey Vero"
-                  title={
-                    wakeOn
-                      ? "Listening for “Hey Vero” on this device. Tap to stop."
-                      : "Hey Vero: say it and a call starts, no tap needed. Listens on this device only; nothing is sent until it hears the wake word."
-                  }
-                  className={`vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-sm ${wakeOn ? "text-violet-200" : "text-zinc-300"}`}
-                >
-                  <span aria-hidden="true" className={`h-2 w-2 rounded-full ${wakeOn ? "bg-violet-400" : "bg-zinc-500"}`} />
-                  <span className="hidden sm:inline">Hey Vero</span>
-                </button>
-              )}
-              {voice?.stt && !isPrivate && !call.open && (
-                <VoiceControls
-                  status={voice}
-                  conversationId={activeId}
-                  disabled={sending}
-                  speaking={speaking}
-                  interruptible={speaking || sending}
-                  onTranscript={(t) => void sendSpoken(t)}
-                  onInterrupt={() => {
-                    stopSpeaking();
-                    stopReplying();
-                  }}
-                  onError={(m) => setError(m)}
-                  onActivate={() => speakerRef.current?.unlock()}
-                />
-              )}
-              {sending ? (
-                <button
-                  type="button"
-                  onClick={stopReplying}
-                  aria-label="Stop"
-                  title="Stop (Esc)"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"
-                >
-                  <IconStop className="h-4 w-4" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  aria-label="Send"
-                  disabled={!input.trim() || !model || reading || uploading > 0}
-                  title={
-                    reading || uploading > 0
-                      ? "Wait until your files are ready"
-                      : `Send (${enterToSend ? "Enter" : showCombo("Mod+Enter")})`
-                  }
-                  className="vero-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-                >
-                  <IconArrowUp className="h-5 w-5" />
-                </button>
-              )}
+            <div className="flex items-end gap-1.5">
+              <textarea
+                ref={composerRef}
+                aria-label="Message"
+                aria-keyshortcuts="/"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={slashOptions.length > 0}
+                aria-controls={slashOptions.length > 0 ? "slash-skills" : undefined}
+                aria-activedescendant={
+                  slashOptions.length > 0 ? `slash-skill-${slashOptions[slashActive].name}` : undefined
+                }
+                rows={1}
+                value={input}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setSlashIndex(0);
+                }}
+                onKeyDown={onKeyDown}
+                onPaste={(e) => {
+                  // Pasted screenshots and copied files are attached; pasted text stays text.
+                  const files = Array.from(e.clipboardData.files);
+                  if (!files.length) return;
+                  e.preventDefault();
+                  void attachFiles(files.map(namePasted));
+                }}
+                placeholder={dragOver ? "Drop files to attach them" : researchOn ? "What should Vero research?" : "Ask Vero anything…"}
+                className="block max-h-48 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base text-zinc-100 outline-none placeholder:text-zinc-500"
+              />
+              <div className="flex shrink-0 items-center gap-1.5">
+                {voice?.stt && voice.tts !== "off" && !isPrivate && (
+                  <button
+                    type="button"
+                    onClick={startCall}
+                    aria-label="Call Vero"
+                    title="Call Vero: a hands-free voice call in this chat. Talk, pause, and Vero answers aloud."
+                    className="vero-chip inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-300"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-4 w-4">
+                      <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" />
+                    </svg>
+                  </button>
+                )}
+                {wakeAvailable && (
+                  <button
+                    type="button"
+                    aria-pressed={wakeOn}
+                    onClick={() => toggleWake(!wakeOn)}
+                    aria-label="Hey Vero"
+                    title={
+                      wakeOn
+                        ? "Listening for “Hey Vero” on this device. Tap to stop."
+                        : "Hey Vero: say it and a call starts, no tap needed. Listens on this device only; nothing is sent until it hears the wake word."
+                    }
+                    className={`vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-sm ${wakeOn ? "text-violet-200" : "text-zinc-300"}`}
+                  >
+                    <span aria-hidden="true" className={`h-2 w-2 rounded-full ${wakeOn ? "bg-violet-400" : "bg-zinc-500"}`} />
+                    <span className="hidden sm:inline">Hey Vero</span>
+                  </button>
+                )}
+                {voice?.stt && !isPrivate && !call.open && (
+                  <VoiceControls
+                    status={voice}
+                    conversationId={activeId}
+                    disabled={sending}
+                    speaking={speaking}
+                    interruptible={speaking || sending}
+                    onTranscript={(t) => void sendSpoken(t)}
+                    onInterrupt={() => {
+                      stopSpeaking();
+                      stopReplying();
+                    }}
+                    onError={(m) => setError(m)}
+                    onActivate={() => speakerRef.current?.unlock()}
+                  />
+                )}
+                {sending ? (
+                  <button
+                    type="button"
+                    onClick={stopReplying}
+                    aria-label="Stop"
+                    title="Stop (Esc)"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-zinc-100 transition hover:bg-white/10"
+                  >
+                    <IconStop className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={!input.trim() || !model || reading || uploading > 0}
+                    title={
+                      reading || uploading > 0
+                        ? "Wait until your files are ready"
+                        : `Send (${enterToSend ? "Enter" : showCombo("Mod+Enter")})`
+                    }
+                    className="vero-primary flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+                  >
+                    <IconArrowUp className="h-5 w-5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-          <p className="mt-1.5 hidden px-3 text-right text-[11px] text-zinc-500 md:block">
-            {enterToSend
-              ? "Enter to send · Shift+Enter for a new line"
-              : `${showCombo("Mod+Enter")} to send · Enter for a new line`}
-          </p>
+          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Attach files"
+            title="Attach files or images"
+            onClick={() => fileRef.current?.click()}
+            className="vero-chip inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm text-zinc-300"
+          >
+            <IconClip className="h-4 w-4" />
+            <span className="hidden sm:inline">Attach</span>
+          </button>
+          {!activeId && empty && (
+            <button
+              type="button"
+              aria-pressed={temporary}
+              onClick={() => setTemporary((t) => !t)}
+              aria-label="Temporary chat"
+              title="A chat that doesn't use memory, isn't kept in your history and is erased after a day"
+              className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+            >
+              <IconGhost className="h-4 w-4" />
+              <span className="hidden sm:inline">Temporary</span>
+            </button>
+          )}
+          {!activeId && empty && privateModel && (
+            <button
+              type="button"
+              aria-pressed={privateNew}
+              onClick={() => togglePrivate()}
+              aria-label="Private chat"
+              title={`Answered only by ${modelLabel(privateModel)} on your server: no cloud model, web, tools, connections or memory`}
+              className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+            >
+              <IconShield className="h-4 w-4" />
+              <span className="hidden sm:inline">Private</span>
+            </button>
+          )}
+          <select
+            aria-label="Thinking mode"
+            value={chatMode}
+            disabled={sending}
+            onChange={(e) => void changeMode(e.target.value as ThinkingMode)}
+            title={MODES.find((x) => x.id === chatMode)?.hint}
+            className="vero-chip h-9 rounded-full bg-transparent px-3 text-sm text-zinc-300"
+          >
+            {MODES.map((x) => (
+              <option key={x.id} value={x.id} className="bg-zinc-900">
+                {x.label}
+              </option>
+            ))}
+          </select>
+          {research?.available && !isPrivate && (
+            <button
+              type="button"
+              aria-pressed={researchOn}
+              onClick={() => setResearchOn((r) => !r)}
+              aria-label="Research"
+              title={`Deep Research: Vero splits your question into up to ${research.max_questions} parts, reads up to ${research.max_sources} sources${research.web ? " on the web and" : ""} in your documents, checks the quotes, and writes a report with citations (saved to your notes). Costs up to $${research.max_budget_usd.toFixed(2)}.`}
+              className="vero-chip inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm text-zinc-300"
+            >
+              <IconGlobe className="h-4 w-4" />
+              <span className="hidden sm:inline">Research</span>
+            </button>
+          )}
+          </div>
         </form>
         {empty && (
           <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <ul aria-label="Suggestions" className="mt-3 grid grid-cols-2 gap-2.5 sm:mt-5 sm:grid-cols-4 sm:gap-3">
+            <ul aria-label="Suggestions" className="mt-6 flex flex-wrap justify-center gap-2 sm:mt-8 sm:gap-2.5">
               {STARTERS.map((st) => (
                 <li key={st.title}>
                   <button
@@ -2395,18 +2358,11 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
                       setInput(st.prompt);
                       composerRef.current?.focus();
                     }}
-                    className="vero-card flex h-full w-full items-center gap-3 rounded-2xl p-3 text-left sm:flex-col sm:items-start sm:gap-2 sm:p-4"
+                    title={st.hint}
+                    className="flex min-h-10 items-center gap-2 rounded-full border border-violet-400/25 bg-violet-500/10 px-4 py-2 text-sm text-zinc-100 transition hover:-translate-y-0.5 hover:border-violet-300/50 hover:bg-violet-500/20 motion-reduce:hover:translate-y-0"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-violet-300 ring-1 ring-violet-400/20"
-                    >
-                      <st.icon className="h-4.5 w-4.5" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium text-zinc-100">{st.title}</span>
-                      <span className="mt-0.5 hidden text-xs leading-snug text-zinc-400 sm:block">{st.hint}</span>
-                    </span>
+                    <st.icon className="h-4 w-4 shrink-0 text-violet-300" />
+                    {st.title}
                   </button>
                 </li>
               ))}

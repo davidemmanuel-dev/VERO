@@ -176,10 +176,10 @@ body {
 
 /* The composer glows while you type. */
 .vero-composer {
-  background: linear-gradient(180deg, rgb(20 24 50 / 0.85), rgb(10 13 30 / 0.9));
-  border: 1px solid rgb(255 255 255 / 0.1);
+  background: linear-gradient(180deg, rgb(22 24 54 / 0.72), rgb(12 14 34 / 0.82));
+  border: 1px solid rgb(167 139 250 / 0.28);
   box-shadow:
-    0 20px 60px -25px rgb(0 0 0 / 0.8),
+    0 20px 60px -20px rgb(124 58 237 / 0.5),
     inset 0 1px 0 rgb(255 255 255 / 0.06);
   backdrop-filter: blur(20px);
   transition:
