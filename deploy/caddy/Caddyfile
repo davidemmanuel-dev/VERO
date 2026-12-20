@@ -1,0 +1,17 @@
+# Vero behind Caddy: HTTPS with an automatic Let's Encrypt certificate.
+# Used by docker-compose.prod.yml. The site address is VERO_PUBLIC_ORIGIN from .env,
+# e.g. https://vero.example.com, so the certificate, the redirect from http and the
+# CSRF Origin check all use the same URL.
+{
+	# No admin endpoint: nothing changes Caddy's config at runtime.
+	admin off
+}
+
+{$VERO_PUBLIC_ORIGIN} {
+	# Caddy sets X-Forwarded-For to the real client address and drops any value the
+	# client sent, so the api's per-IP sign-in limits see each visitor separately.
+	# Streamed replies (text/event-stream) are flushed at once.
+	reverse_proxy web:3000
+
+	header -Server
+}
