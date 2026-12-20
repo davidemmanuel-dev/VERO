@@ -28,8 +28,10 @@ docker compose up --build
    single-use invite links.
 
 The web UI is published on `127.0.0.1` only. To use Vero from your phone or another
-machine, put it behind an HTTPS reverse proxy (e.g. Caddy) and set
-`VERO_PUBLIC_ORIGIN` to the exact URL you open (e.g. `https://vero.example.com`).
+machine, run it on a server with HTTPS: [docs/deploy.md](docs/deploy.md) walks through
+a VPS, your domain and `docker-compose.prod.yml`, which adds Caddy with an automatic
+Let's Encrypt certificate. `VERO_PUBLIC_ORIGIN` must be the exact URL you open
+(e.g. `https://vero.example.com`).
 
 ## Architecture
 
