@@ -287,7 +287,7 @@ def create_app(
     # checked by a secret header and by Twilio's request signature instead.
     app.add_middleware(
         CSRFMiddleware,
-        allowed_origins={settings.public_origin},
+        allowed_origins=settings.allowed_origins,
         exempt={telegram.WEBHOOK_PATH, *remote_approval_svc.CALLBACK_PATHS},
     )
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
