@@ -234,8 +234,8 @@ function DeviceRow({
       {d.jobs.includes("open") && (
         <div className="space-y-2">
           <p className="text-xs text-zinc-500">
-            Apps and websites Vero may open here. Websites must start with https://; for an app, type its name (like
-            notepad) or its full path.
+            Apps and websites Vero may open here. Websites must start with https://. For an app, type its name
+            (like notepad) or its full path.
           </p>
           {list.length > 0 && (
             <ul className="space-y-1">
