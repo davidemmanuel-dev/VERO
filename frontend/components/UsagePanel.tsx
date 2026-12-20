@@ -6,6 +6,7 @@
 // styles, which the CSP blocks).
 
 import { useCallback, useEffect, useState } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { usageApi, type UsageDashboard, type UsageRow } from "@/lib/api";
 import { errText } from "./KnowledgePanel";
 
@@ -236,6 +237,7 @@ function Breakdown<T extends UsageRow>({
 }
 
 export default function UsagePanel({ onClose, onOpenChat }: Props) {
+  const dialogRef = useDialog(onClose);
   const [days, setDays] = useState(30);
   const [scope, setScope] = useState<"me" | "all">("me");
   const [data, setData] = useState<UsageDashboard | null>(null);
@@ -259,9 +261,10 @@ export default function UsagePanel({ onClose, onOpenChat }: Props) {
   return (
     <div
       className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center"
+      ref={dialogRef}
       role="dialog"
+      aria-modal="true"
       aria-label="Usage and cost"
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
       <div className="max-h-[92%] w-full max-w-2xl space-y-5 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-start gap-3">

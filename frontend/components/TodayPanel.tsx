@@ -6,6 +6,7 @@
 // and nothing is ever sent from here.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useDialog } from "@/lib/useDialog";
 import {
   api,
   notifyApi,
@@ -614,6 +615,7 @@ function GoalCard({
 }
 
 export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
+  const dialogRef = useDialog(onClose);
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   const [goals, setGoals] = useState<Goal[] | null>(null);
   const [kinds, setKinds] = useState<SuggestionKind[]>([]);
@@ -739,9 +741,10 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
   return (
     <div
       className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center"
+      ref={dialogRef}
       role="dialog"
+      aria-modal="true"
       aria-label="Today"
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
       <div className="max-h-[92%] w-full max-w-2xl space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-start gap-3">

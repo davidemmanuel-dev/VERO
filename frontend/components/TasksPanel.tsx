@@ -7,6 +7,7 @@
 // local model only: no tools, nothing sent to the cloud.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { api, notifyApi, type PendingAction, type Reviews, type ScheduledTask, type TaskRun } from "@/lib/api";
 import { IconShield } from "./Icons";
 import { errText } from "./KnowledgePanel";
@@ -370,6 +371,7 @@ function ReviewSettings({
 }
 
 export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
+  const dialogRef = useDialog(onClose);
   const [tasks, setTasks] = useState<ScheduledTask[] | null>(null);
   const [actions, setActions] = useState<PendingAction[]>([]);
   const [reviews, setReviews] = useState<Reviews | null>(null);
@@ -444,9 +446,10 @@ export default function TasksPanel({ onClose, onChanged, onOpenChat }: Props) {
   return (
     <div
       className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center"
+      ref={dialogRef}
       role="dialog"
+      aria-modal="true"
       aria-label="Scheduled tasks"
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
       <div className="max-h-[92%] w-full max-w-2xl space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-start gap-3">

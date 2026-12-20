@@ -5,6 +5,7 @@
 // says can make Vero act. What they notice is listed here.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { api, notifyApi, type WatchEvent, type WatchKind, type Watcher } from "@/lib/api";
 import { ChannelPicker } from "./Notifications";
 import { errText } from "./KnowledgePanel";
@@ -147,6 +148,7 @@ function WatcherCard({ w, busy, act }: { w: Watcher; busy: boolean; act: (fn: ()
 }
 
 export default function WatchersPanel({ onClose, onChanged }: Props) {
+  const dialogRef = useDialog(onClose);
   const [list, setList] = useState<Watcher[] | null>(null);
   const [events, setEvents] = useState<WatchEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -214,9 +216,10 @@ export default function WatchersPanel({ onClose, onChanged }: Props) {
   return (
     <div
       className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center"
+      ref={dialogRef}
       role="dialog"
+      aria-modal="true"
       aria-label="Watchers"
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
       <div className="max-h-[92%] w-full max-w-2xl space-y-4 overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="flex items-start gap-3">

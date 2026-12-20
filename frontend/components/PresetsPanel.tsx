@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useDialog } from "@/lib/useDialog";
 import { api, ApiError, type KnowledgeBase, type ModelInfo, type Preset, type ThinkingMode, type ToolInfo } from "@/lib/api";
 import { toolLabel } from "./ToolSteps";
 
@@ -23,10 +24,26 @@ type Draft = {
 const empty: Draft = { name: "", system_prompt: "", model: "", mode: "", tools: [], knowledge: [] };
 
 export default function PresetsPanel({ presets, models, onClose, onChanged }: Props) {
+  const dialogRef = useDialog(onClose);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [available, setAvailable] = useState<ToolInfo[]>([]);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
+  // The list comes from the app; fetch it again on open so a failed first load isn't
+  // shown as "No presets yet".
+  const [loading, setLoading] = useState<"loading" | "done" | "failed">("loading");
+  const reload = useCallback(() => {
+    setLoading("loading");
+    onChanged().then(
+      () => setLoading("done"),
+      () => setLoading("failed"),
+    );
+  }, [onChanged]);
+  useEffect(() => {
+    // Initial fetch when the panel opens.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    reload();
+  }, [reload]);
   useEffect(() => {
     // Memory is switched on or off for the whole account (Memory panel), not per preset.
     api
@@ -60,15 +77,20 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
 
   async function remove(p: Preset) {
     if (!window.confirm(`Delete preset "${p.name}"?`)) return;
-    await api.deletePreset(p.id);
-    await onChanged();
+    setError(null);
+    try {
+      await api.deletePreset(p.id);
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't delete the preset. Try again.");
+    }
   }
 
   const field =
     "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-blue-500 dark:border-zinc-700";
 
   return (
-    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" role="dialog" aria-label="Presets">
+    <div className="fixed inset-0 z-40 vero-backdrop flex items-end justify-center sm:items-center" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Presets">
       <div className="max-h-[90%] w-full max-w-lg overflow-y-auto rounded-t-3xl p-5 vero-sheet sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">Presets</h2>
@@ -195,8 +217,24 @@ export default function PresetsPanel({ presets, models, onClose, onChanged }: Pr
           </form>
         ) : (
           <>
+            {error && (
+              <p role="alert" className="mb-2 text-sm text-red-600">
+                {error}
+              </p>
+            )}
+            {loading === "failed" && presets.length === 0 && (
+              <p role="alert" className="mb-2 text-sm text-red-600">
+                Couldn&apos;t load your presets.{" "}
+                <button type="button" onClick={reload} className="underline">
+                  Try again
+                </button>
+              </p>
+            )}
             <ul className="mb-4 divide-y divide-zinc-200 dark:divide-zinc-800">
-              {presets.length === 0 && <li className="py-2 text-sm text-zinc-500">No presets yet.</li>}
+              {loading === "loading" && presets.length === 0 && (
+                <li className="py-2 text-sm text-zinc-500">Loading presets…</li>
+              )}
+              {loading === "done" && presets.length === 0 && <li className="py-2 text-sm text-zinc-500">No presets yet.</li>}
               {presets.map((p) => (
                 <li key={p.id} className="flex items-center gap-2 py-2">
                   <div className="min-w-0 flex-1">

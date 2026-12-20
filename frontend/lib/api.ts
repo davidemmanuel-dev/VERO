@@ -576,12 +576,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
   if (method !== "GET") headers["x-csrf-token"] = csrfToken();
-  const res = await fetch(path, {
-    method,
-    headers,
-    credentials: "same-origin",
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // The browser couldn't connect at all (Vero stopped, or the network dropped).
+    throw new ApiError(0, NOT_ANSWERING);
+  }
   if (!res.ok) throw new ApiError(res.status, await errorText(res));
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -595,8 +601,13 @@ async function errorText(res: Response): Promise<string> {
   } catch {
     /* not JSON */
   }
+  // No JSON detail: the web server answered for an api that is down or broken.
+  if (res.status >= 502 && res.status <= 504) return NOT_ANSWERING;
+  if (res.status >= 500) return "Something went wrong on Vero's side. Try again in a moment.";
   return `Request failed (${res.status})`;
 }
+
+const NOT_ANSWERING = "Vero isn't answering right now. Check that it's running, then try again.";
 
 export type ArtifactKind = "markdown" | "table" | "chart" | "mermaid" | "html";
 export type Artifact = {

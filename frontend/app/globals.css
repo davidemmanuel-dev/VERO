@@ -520,3 +520,12 @@ select:not([multiple]) {
     width: 100%;
   }
 }
+
+/* Contrast on navy (WCAG AA). Older panels use the light-theme text-red-600 (errors,
+   Delete) and text-blue-600 (Edit), about 3.6:1 here; the 400 shades pass. */
+.text-red-600 {
+  color: var(--color-red-400);
+}
+.text-blue-600 {
+  color: var(--color-blue-400);
+}
