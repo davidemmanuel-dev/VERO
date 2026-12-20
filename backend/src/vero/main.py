@@ -30,6 +30,7 @@ from vero.api import (
     models_api,
     notifications,
     presets,
+    remote_approval,
     security_api,
     settings_api,
     shares,
@@ -57,9 +58,11 @@ from vero.security.headers import SecurityHeadersMiddleware
 from vero.security.ratelimit import DbRateLimiter
 from vero.security.redact import install_log_redaction
 from vero.services import alerts, backup
+from vero.services import remote_approval as remote_approval_svc
 from vero.services.accounts import issue_setup_token
 from vero.services.audit import audit
 from vero.services.chat import ChatService
+from vero.services.remote_approval import RemoteApprovalService
 from vero.services.replies import ReplyHub
 from vero.services.sync import SyncRunner
 from vero.services.tasks import TaskRunner
@@ -266,6 +269,10 @@ def create_app(
     app.state.voice = build_voice(settings)
     app.state.notify = NotifyService(db, settings, telegram=app.state.telegram)
     app.state.tasks.notifier = app.state.notify
+    app.state.remote_approval = RemoteApprovalService(
+        db, settings, app.state.chat.broker, notify=app.state.notify
+    )
+    app.state.chat.broker.listeners.append(app.state.remote_approval.on_pending)
     app.state.watchers.notifier = app.state.notify
     app.state.meter.on_threshold = _budget_alert(app.state.notify)
     app.state.meter.on_recorded = _spend_alert(app.state.notify, settings)
@@ -276,9 +283,12 @@ def create_app(
     app.state.setup_token = _setup_token(settings, db)
 
     # Order: outermost first. No CORS middleware on purpose: same-origin only.
-    # The Telegram webhook carries no cookies; it's checked by its own secret header instead.
+    # The Telegram webhook and Twilio's remote-approval callbacks carry no cookies; they're
+    # checked by a secret header and by Twilio's request signature instead.
     app.add_middleware(
-        CSRFMiddleware, allowed_origins={settings.public_origin}, exempt={telegram.WEBHOOK_PATH}
+        CSRFMiddleware,
+        allowed_origins={settings.public_origin},
+        exempt={telegram.WEBHOOK_PATH, *remote_approval_svc.CALLBACK_PATHS},
     )
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.cookie_secure)
 
@@ -303,6 +313,7 @@ def create_app(
     app.include_router(artifacts.router)
     app.include_router(voice.router)
     app.include_router(notifications.router)
+    app.include_router(remote_approval.router)
     app.include_router(usage.router)
     app.include_router(security_api.router)
     app.include_router(chief.router)

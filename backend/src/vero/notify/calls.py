@@ -3,7 +3,10 @@ happens.
 
 A call goes through Twilio's REST API with the words in the request itself (inline TwiML),
 so this server never needs to be reachable from the internet, and nothing calls back into
-it. What is spoken comes from Vero's own templates and the user's own labels ("Ada replied,
+it. (Remote approval is the one exception, and only when the operator sets
+VERO_REMOTE_APPROVAL_PUBLIC_URL: see services/remote_approval.py.)
+
+What is spoken comes from Vero's own templates and the user's own labels ("Ada replied,
 about the signed contract"), never from an email, a web page or model output; it does pass
 through Twilio and the phone network, which the settings page says.
 
@@ -97,6 +100,43 @@ class Caller:
             raise CallError(f"The call couldn't be placed ({type(exc).__name__})") from None
         if r.status_code >= 400:
             log.warning("call refused by the provider: HTTP %s", r.status_code)
+            raise CallError(f"The call provider refused it (HTTP {r.status_code})")
+        try:
+            got = str(r.json().get("sid") or "")
+        except ValueError:
+            got = ""
+        return got if SID.fullmatch(got) else ""
+
+    async def call_url(self, to: str, url: str, status_callback: str) -> str:
+        """Places a call whose words come from this server: Twilio fetches `url` (signed
+        with the auth token) when the call is answered. Only remote approval uses this;
+        it needs VERO_REMOTE_APPROVAL_PUBLIC_URL. Returns the call's SID ("" if none)."""
+        s = self.settings
+        if not self.available or s.twilio_auth_token is None:
+            raise CallError("Calls aren't set up on this server")
+        if not url.startswith("https://") or not status_callback.startswith("https://"):
+            raise CallError("Remote approval needs an https address")
+        to = clean_number(to)
+        sid = s.twilio_account_sid or ""
+        try:
+            async with self._client() as client:
+                r = await client.post(
+                    f"{API}/Accounts/{sid}/Calls.json",
+                    auth=self._auth(),
+                    data={
+                        "To": to,
+                        "From": s.twilio_from or "",
+                        "Url": url,
+                        "Method": "POST",
+                        "StatusCallback": status_callback,
+                        "StatusCallbackMethod": "POST",
+                        "Timeout": str(RING_SECONDS),
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise CallError(f"The call couldn't be placed ({type(exc).__name__})") from None
+        if r.status_code >= 400:
+            log.warning("approval call refused by the provider: HTTP %s", r.status_code)
             raise CallError(f"The call provider refused it (HTTP {r.status_code})")
         try:
             got = str(r.json().get("sid") or "")

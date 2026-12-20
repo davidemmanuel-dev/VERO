@@ -60,7 +60,7 @@ plugins = ["pydantic.mypy"]
 files = ["src/vero"]
 
 [[tool.mypy.overrides]]
-module = ["claude_agent_sdk.*", "rapidocr_onnxruntime.*"]
+module = ["claude_agent_sdk.*", "rapidocr_onnxruntime.*", "twilio.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
