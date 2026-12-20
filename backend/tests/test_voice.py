@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from tests.conftest import login, make_user
 from tests.test_knowledge import new_chat
+from vero.config import DEFAULT_ELEVENLABS_VOICE_ID
 from vero.models import VoiceClip
 from vero.security.redact import redact
 from vero.voice import (
@@ -284,7 +285,35 @@ def test_elevenlabs_settings(app: FastAPI) -> None:
     v = build_voice(
         base.model_copy(update={"voice_tts": "elevenlabs", "elevenlabs_api_key": secret})
     )
-    assert v.tts is None and v.tts_mode == "browser"  # no voice ID yet
+    # No voice ID: Vero's default ElevenLabs voice, not the device's robotic one.
+    assert isinstance(v.tts, ElevenLabsTTS) and v.tts_mode == "server"
+    assert v.tts.voice_id == DEFAULT_ELEVENLABS_VOICE_ID
+    v = build_voice(
+        base.model_copy(
+            update={
+                "voice_tts": "elevenlabs",
+                "elevenlabs_api_key": secret,
+                "elevenlabs_voice_id": "  ",
+            }
+        )
+    )
+    assert isinstance(v.tts, ElevenLabsTTS) and v.tts.voice_id == DEFAULT_ELEVENLABS_VOICE_ID
+
+
+def test_the_language_you_speak_goes_to_the_speech_service(owner: TestClient, voice: Voice) -> None:
+    stt = voice.stt
+    assert isinstance(stt, FakeSTT)
+    _say(owner, _wav())
+    assert stt.languages[-1] == "en"  # the default: never a guess on a two-second clip
+    _say(owner, _wav(), language="fr")
+    assert stt.languages[-1] == "fr"  # the app's own choice wins
+    assert owner.put("/api/settings/voice.language", json={"value": "yo"}).status_code == 200
+    _say(owner, _wav())
+    assert stt.languages[-1] == "yo"
+    owner.put("/api/settings/voice.language", json={"value": "detect"})
+    _say(owner, _wav())
+    assert stt.languages[-1] is None  # the service guesses
+    assert owner.put("/api/settings/voice.language", json={"value": "xx"}).status_code == 400
 
 
 # -- your own words ---------------------------------------------------------------------------

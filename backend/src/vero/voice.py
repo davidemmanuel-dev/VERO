@@ -456,12 +456,14 @@ class FakeSTT:
     def __init__(self) -> None:
         self.calls: list[tuple[int, str]] = []
         self.prompts: list[str | None] = []
+        self.languages: list[str | None] = []
 
     async def transcribe(
         self, audio: bytes, kind: str, language: str | None, prompt: str | None = None
     ) -> str:
         self.calls.append((len(audio), kind))
         self.prompts.append(prompt)
+        self.languages.append(language)
         return self.TEXT
 
 
@@ -533,11 +535,13 @@ class _FakeStream:
 class FakeLive:
     def __init__(self) -> None:
         self.prompts: list[str | None] = []
+        self.languages: list[str | None] = []
         self.commits: list[int] = []
 
     @asynccontextmanager
     async def session(self, language: str | None, prompt: str | None) -> AsyncIterator[LiveStream]:
         self.prompts.append(prompt)
+        self.languages.append(language)
         stream = _FakeStream(self)
         try:
             yield stream
@@ -591,17 +595,19 @@ def build_voice(settings: Settings) -> Voice:
         mode = "server"
     elif settings.voice_tts == "elevenlabs":
         tts_key = _elevenlabs_key(settings, settings.voice_tts_api_key)
-        voice_id = settings.elevenlabs_voice_id.strip()
-        if tts_key and voice_id:
+        if tts_key:
+            # Without VERO_ELEVENLABS_VOICE_ID, Vero's default ElevenLabs voice speaks.
             tts = ElevenLabsTTS(
-                settings.elevenlabs_url, settings.elevenlabs_tts_model, voice_id, tts_key
+                settings.elevenlabs_url,
+                settings.elevenlabs_tts_model,
+                settings.elevenlabs_voice,
+                tts_key,
             )
             mode = "server"
         else:
             # Not a crash: replies are read with the device's own voices instead.
             log.warning(
-                "VERO_VOICE_TTS=elevenlabs needs VERO_ELEVENLABS_API_KEY and "
-                "VERO_ELEVENLABS_VOICE_ID: using on-device voices"
+                "VERO_VOICE_TTS=elevenlabs needs VERO_ELEVENLABS_API_KEY: using on-device voices"
             )
             mode = "browser"
     elif settings.voice_tts == "fake" and settings.enable_fake_provider:

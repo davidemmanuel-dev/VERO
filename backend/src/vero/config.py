@@ -23,6 +23,12 @@ DEFAULT_CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5
 # "Hey Vero" as trained for Vero (backend/scripts/train_wake.py); see docs/hey-vero.md.
 BUNDLED_WAKE_MODEL = Path(__file__).parent / "assets" / "hey_vero.onnx"
 
+# Vero's voice when VERO_VOICE_TTS=elevenlabs and no VERO_ELEVENLABS_VOICE_ID is set:
+# "Eric", one of ElevenLabs' built-in voices, which every account can use (a calm, natural
+# voice made for assistants). Any voice from your ElevenLabs library replaces it.
+DEFAULT_ELEVENLABS_VOICE_ID = "cjVigY5qzO86Huf0OWal"
+DEFAULT_ELEVENLABS_VOICE_NAME = "Eric"
+
 
 class OpenAICompatEndpoint(BaseModel):
     """An operator-configured OpenAI-compatible endpoint (Ollama, OpenRouter, ...).
@@ -196,7 +202,7 @@ class Settings(BaseSettings):
     elevenlabs_url: str = "https://api.elevenlabs.io"  # or the US / EU residency host
     elevenlabs_stt_model: str = "scribe_v2"
     elevenlabs_tts_model: str = "eleven_flash_v2_5"  # lowest latency, multilingual
-    elevenlabs_voice_id: str = ""
+    elevenlabs_voice_id: str = ""  # empty: DEFAULT_ELEVENLABS_VOICE_ID
     # Live transcription while you talk (ElevenLabs realtime). The words appear as you
     # speak and the full text is ready the moment you stop. Off: one upload after you stop.
     elevenlabs_live: bool = True
@@ -412,6 +418,11 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         return f"sqlite:///{(self.data_dir / 'vero.db').resolve().as_posix()}"
+
+    @property
+    def elevenlabs_voice(self) -> str:
+        """The ElevenLabs voice that speaks: yours, or Vero's built-in default."""
+        return self.elevenlabs_voice_id.strip() or DEFAULT_ELEVENLABS_VOICE_ID
 
     @property
     def wake_model_path(self) -> Path | None:

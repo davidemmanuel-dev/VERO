@@ -24,6 +24,9 @@ const FEATURES = 16;
 const WARMUP = 5; // openWakeWord ignores the first predictions after a reset
 const CLIP_SECONDS = 2;
 export const THRESHOLD = 0.5;
+// "High" sensitivity (Settings > Voice): for voices the model scores lower, such as accents
+// its synthetic training voices didn't have. The server still checks each wake for "Vero".
+export const HIGH_SENSITIVITY_THRESHOLD = 0.25;
 
 type Ort = typeof import("onnxruntime-web");
 
@@ -123,7 +126,7 @@ export class WakePipeline {
 
 /** Was the wake word in this transcript? Lenient on how a speech service spells "Vero". */
 export function heardVero(text: string): boolean {
-  return /\b(vero|veroh|vera|viro|varo|bero|vehro|veero)\b/i.test(text);
+  return /\b(vero|veroh|vera|viro|varo|bero|vehro|veero|verro|verra|vira|virro|vearo|viero|vairo|beero|bureau)\b/i.test(text);
 }
 
 type ListenerEvents = {
@@ -143,6 +146,8 @@ export class WakeListener {
   private recent: Float32Array[] = [];
   private quietUntil = 0;
   private stopped = true;
+  /** The score that counts as a wake: THRESHOLD, or lower for "High" sensitivity. */
+  threshold = THRESHOLD;
 
   constructor(private readonly events: ListenerEvents) {}
 
@@ -205,7 +210,7 @@ export class WakeListener {
       while (this.queue.length && !this.stopped) {
         const scores = await this.pipeline.push(this.queue.shift()!);
         if (this.stopped) break;
-        if (Date.now() >= this.quietUntil && scores.some((s) => s >= THRESHOLD)) {
+        if (Date.now() >= this.quietUntil && scores.some((s) => s >= this.threshold)) {
           this.quietUntil = Date.now() + 2500;
           const total = this.recent.reduce((a, c) => a + c.length, 0);
           const clip = new Float32Array(total);

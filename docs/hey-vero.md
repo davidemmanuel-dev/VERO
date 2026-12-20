@@ -57,9 +57,15 @@ it, because browsers stop the microphone for background web apps.
 
 ## If it misfires
 
-- **It doesn't wake.** Retrain with a spelling closer to how you say it. If it wakes but
-  nothing happens, your speech service is hearing "Vero" as something else: add that word
-  under **Settings → Voice → Words Vero mishears** (for example `bureau` → `Vero`).
+- **It doesn't wake.** First check the basics: the **Listening for "Hey Vero"** pill is
+  showing, the Vero tab is the one on screen (a hidden or minimised tab stops listening), and
+  the browser may use the microphone. Then set **Settings → Voice → Hey Vero sensitivity** to
+  **High**: it wakes more easily, and every wake is still checked for "Vero" by your speech
+  service, so a false wake never opens a call. If it still misses you, retrain with a
+  spelling closer to how you say it. If it wakes but nothing happens, your speech service is hearing "Vero" as something else: add that word
+  under **Settings → Voice → Words Vero mishears** (for example `bureau` → `Vero`), and
+  check **Settings → Voice → Language you speak** (a speech service left to guess the
+  language of a two-second clip often guesses wrong).
 - **It wakes by itself (TV, other people).** Nothing happens without you: a false wake only
   opens a call, and approvals are never given by voice. If it keeps happening, retrain with
   more negative data (see the detailed notebook in the openWakeWord repo).
