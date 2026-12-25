@@ -126,7 +126,7 @@ export class WakePipeline {
 
 /** Was the wake word in this transcript? Lenient on how a speech service spells "Vero". */
 export function heardVero(text: string): boolean {
-  return /\b(vero|veroh|vera|viro|varo|bero|vehro|veero|verro|verra|vira|virro|vearo|viero|vairo|beero|bureau)\b/i.test(text);
+  return /\b(vero|veroh|vera|viro|varo|bero|vehro|veero|verro|verra|vira|virro|vearo|viero|vairo|veru|verou|vehru|viru|beero|bureau)\b/i.test(text);
 }
 
 type ListenerEvents = {

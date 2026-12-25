@@ -118,8 +118,8 @@ class Settings(BaseSettings):
     # Test-only deterministic provider. Never enable in production.
     enable_fake_provider: bool = False
 
-    max_turns: int = Field(default=8, ge=1, le=100)
-    max_budget_usd: float = Field(default=0.50, gt=0, le=100)
+    max_turns: int = Field(default=25, ge=1, le=100)
+    max_budget_usd: float = Field(default=1.00, gt=0, le=100)
     # Deep mode may spend more per turn (never less than max_budget_usd).
     deep_max_budget_usd: float = Field(default=1.00, gt=0, le=100)
     max_message_chars: int = Field(default=32_000, ge=1, le=500_000)
