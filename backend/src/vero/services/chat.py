@@ -106,6 +106,63 @@ def _with_attachment_note(m: Message) -> str:
     return m.content + f"\n\n[Files attached to this message: {', '.join(names)}]"
 
 
+# What an unfinished reply's steps may take up when replayed: per result, and in all.
+STEP_CHARS = 2_000
+UNFINISHED_CHARS = 24_000
+
+
+def _own_steps(m: Message) -> list[dict[str, Any]]:
+    """The reply's own steps. A helper's steps are left out: its result covers them."""
+    return [s for s in (m.tool_steps or []) if isinstance(s, dict) and not s.get("parent")]
+
+
+def _unfinished_note(m: Message) -> str:
+    """What a reply that was cut short had already done, so the next one can carry on.
+    Every step is listed; the newest results are kept when there are too many."""
+    lines: list[str] = []
+    left = UNFINISHED_CHARS
+    for s in reversed(_own_steps(m)):
+        args = json.dumps(s.get("input") or {}, ensure_ascii=False, default=str)[:200]
+        state = {"done": "done", "error": "failed"}.get(
+            str(s.get("status")), "no result (it may or may not have happened)"
+        )
+        line = f"- {s.get('name')} {args}: {state}"
+        out = str(s.get("output") or "").strip()
+        if out:
+            cut = out[:STEP_CHARS] + ("…" if len(out) > STEP_CHARS else "")
+            if len(cut) <= left:
+                left -= len(cut)
+                line += f"\n{cut}"
+            else:
+                left = 0
+                line += " (result left out to save space)"
+        lines.append(line)
+    note = "[This reply was cut short and did not finish."
+    if not lines:
+        return note + "]"
+    steps = wrap_untrusted("steps already taken", "\n".join(reversed(lines)))
+    return (
+        f"{note} The steps it had taken are below, oldest first. If the user wants to carry "
+        f"on, continue from there and don't repeat steps that are done.]\n{steps}"
+    )
+
+
+def _with_notes(m: Message) -> str:
+    """A message as replayed to the model, with what its text alone doesn't say."""
+    if m.role == "assistant" and m.status != "complete":
+        return f"{m.content}\n\n{_unfinished_note(m)}".strip()
+    return _with_attachment_note(m)
+
+
+def _read_outside(m: Message, tools: dict[str, Any]) -> bool:
+    """Did this unfinished reply's steps bring in outside content (web, email, files)?
+    A tool that is no longer here counts as one that did."""
+    return m.status != "complete" and any(
+        s.get("output") and (s.get("name") not in tools or tools[s["name"]].external_content)
+        for s in _own_steps(m)
+    )
+
+
 def _proposals(request: ChatRequest, key: str = "memory_proposals") -> list[str]:
     rt = request.runtime
     return list(rt.ctx.extra.get(key) or []) if rt is not None else []
@@ -157,11 +214,17 @@ def branch_title(title: str) -> str:
 
 
 def _turns(path: list[Message], upto_id: int | None) -> list[Message]:
-    """Messages the model sees for this branch: those after the summary point, if any."""
+    """Messages the model sees for this branch: those after the summary point, if any. A
+    reply that was cut short counts if it said or did something."""
     if upto_id is not None:
         ids = [m.id for m in path]
         path = path[ids.index(upto_id) + 1 :]
-    return [m for m in path if m.status == "complete" and m.role in ("user", "assistant")]
+    return [
+        m
+        for m in path
+        if m.role in ("user", "assistant")
+        and (m.status == "complete" or m.content.strip() or _own_steps(m))
+    ]
 
 
 def clean_title(raw: str) -> str:
@@ -597,9 +660,11 @@ class ChatService:
             summary, upto_id = summary_info(conv, {m.id for m in base})
             shown = _turns(base, upto_id)
             history = [
-                ChatTurn(role=m.role, content=_with_attachment_note(m))  # type: ignore[arg-type]
+                ChatTurn(role=m.role, content=_with_notes(m))  # type: ignore[arg-type]
                 for m in shown
             ]
+            if runtime is not None and any(_read_outside(m, runtime.tools) for m in shown):
+                runtime.tainted = True  # the replayed steps hold outside content
             tip_id = base[-1].id if base else None
             resume = None
             if (
@@ -1259,7 +1324,7 @@ class ChatService:
                 if conv.private and not self.registry.is_local(model_id):
                     raise CompactionError("This private chat's local model isn't available.")
             turns = [
-                ChatTurn(role=m.role, content=_with_attachment_note(m))  # type: ignore[arg-type]
+                ChatTurn(role=m.role, content=_with_notes(m))  # type: ignore[arg-type]
                 for m in shown
             ]
             p = plan(turns, [m.id for m in shown], 0, 0, keep=KEEP_RECENT_MANUAL, force=True)

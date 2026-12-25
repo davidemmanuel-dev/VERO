@@ -194,8 +194,14 @@ _LABELS = {
 
 # Budget caps and run errors the SDK reports in ResultMessage.subtype.
 _RESULT_ERRORS = {
-    "error_max_budget_usd": "Stopped: this run hit the configured cost budget.",
-    "error_max_turns": "Stopped: this run hit the configured turn limit.",
+    "error_max_budget_usd": (
+        "Stopped: this task reached its cost limit (VERO_MAX_BUDGET_USD). "
+        'Say "continue" to carry on from here.'
+    ),
+    "error_max_turns": (
+        "Stopped: this task reached its step limit (VERO_MAX_TURNS). "
+        'Say "continue" to carry on from here.'
+    ),
 }
 
 
