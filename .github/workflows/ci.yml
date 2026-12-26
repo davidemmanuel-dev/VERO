@@ -55,7 +55,9 @@ jobs:
       - name: Tests
         run: uv run pytest -q
       - name: Dependency audit
-        run: uv run pip-audit --skip-editable --progress-spinner off
+        # CVE-2026-137940 (Pillow's ImageMath can be made to crash): no fixed release yet, and
+        # neither Vero nor its dependencies use ImageMath. Remove once Pillow ships a fix.
+        run: uv run pip-audit --skip-editable --progress-spinner off --ignore-vuln CVE-2026-137940
 
   frontend:
     runs-on: ubuntu-latest
