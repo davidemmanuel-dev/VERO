@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from tests.conftest import login, make_user, parse_sse
 from vero.agent.approvals import ApprovalBroker
@@ -30,6 +31,7 @@ from vero.agent.tools.registry import (
 )
 from vero.agent.tools.shell import ShellArgs, build_docker_args, denied_reason
 from vero.config import Settings
+from vero.models import Todo, utcnow
 from vero.net.search import BraveSearch, SearchHit, SearxngSearch, TavilySearch
 from vero.providers.base import ApprovalDone, ApprovalNeeded, ProviderEvent
 
@@ -407,6 +409,42 @@ async def test_todos_and_reminders(ctx: ToolContext) -> None:
     assert "Later" not in out
     out, err = await rt.call("todo_add", {"title": "x", "remind_at": "2030-01-01T09:00"}, "6")
     assert err  # a reminder time without a timezone is rejected
+
+
+async def test_moving_a_reminder_changes_it_in_place(ctx: ToolContext) -> None:
+    rt, _, _ = runtime(ctx, mode="trusted")
+    out, _ = await rt.call(
+        "todo_add", {"title": "Call Ada", "remind_at": "2030-01-01T09:00:00+01:00"}, "1"
+    )
+    tid = out.split("[")[1].split("]")[0]
+    with ctx.db.session() as db:
+        db.get_one(Todo, tid).reminded_at = utcnow()  # it already rang once
+        db.commit()
+    out, err = await rt.call(
+        "todo_update", {"id": tid, "remind_at": "2030-01-01T10:30:00+01:00"}, "2"
+    )
+    assert not err, out
+    with ctx.db.session() as db:
+        t = db.scalars(select(Todo)).one()  # one reminder, not two
+        assert t.title == "Call Ada" and t.remind_at is not None
+        assert t.remind_at.isoformat() == "2030-01-01T09:30:00"  # kept in UTC
+        assert t.reminded_at is None  # so it rings at the new time
+
+    out, _ = await rt.call("todo_update", {"id": tid, "clear_reminder": True}, "3")
+    assert "Call Ada" in out and "reminder" not in out
+    for bad in ({}, {"remind_at": "2030-01-01T09:00:00Z", "clear_reminder": True}):
+        _, err = await rt.call("todo_update", {"id": tid, **bad}, "4")
+        assert err
+    await rt.call("todo_complete", {"id": tid}, "5")
+    _, err = await rt.call("todo_update", {"id": tid, "remind_at": "2030-01-01T09:00:00Z"}, "6")
+    assert err  # a done to-do never rings, so say so instead of pretending
+
+    other = ToolContext(
+        user_id="f" * 32, conversation_id="d" * 32, db=ctx.db, settings=ctx.settings
+    )
+    ort, _, _ = runtime(other, mode="trusted")
+    out, err = await ort.call("todo_update", {"id": tid, "title": "Mine now"}, "7")
+    assert err and "No todo" in out
 
 
 # -- search backends ---------------------------------------------------------------

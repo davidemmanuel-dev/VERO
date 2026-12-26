@@ -43,6 +43,7 @@ BUILTIN: dict[str, ActionClass] = {
     "notes_create": "write",
     "notes_update": "write",
     "todo_add": "write",
+    "todo_update": "write",
     "todo_complete": "write",
     "files_write": "run",
     "shell_run": "run",

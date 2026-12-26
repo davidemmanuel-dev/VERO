@@ -65,6 +65,7 @@ TASK_TOOLS = [
     "notes_delete",
     "todo_list",
     "todo_add",
+    "todo_update",
     "todo_complete",
     "todo_delete",
 ]
