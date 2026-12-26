@@ -8,6 +8,7 @@ const LABELS: Record<string, string> = {
   email_read: "Read an email",
   email_draft: "Saved an email draft",
   email_send: "Send an email",
+  phone_messages: "Checked who messaged you",
   calendar_list: "Looked at your calendar",
   calendar_create: "Create a calendar event",
   web_search: "Searched the web",

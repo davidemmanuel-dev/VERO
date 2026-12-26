@@ -152,6 +152,12 @@ REGISTRY: dict[str, Pref] = {
             "that read like instructions are left out.",
         ),
         Pref(
+            "review.phone", "bool", False, "Phone messages in the morning check-in", "Reviews",
+            "Off: the check-in leaves your phone's messages out. On: it lists who messaged you "
+            "overnight and on which app, and the first words if you switched previews on for "
+            "that phone. A cloud model that writes the check-in sees that list.",
+        ),
+        Pref(
             "voice.read_aloud", "bool", False, "Read replies aloud", "Voice",
             "Vero speaks its replies as they arrive. Tap the speaker or start talking to "
             "interrupt.",

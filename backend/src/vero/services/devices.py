@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from vero.db import Database
 from vero.models import Device, DeviceAction, DevicePairing
 from vero.services.audit import audit
+from vero.services.phone import forget_texts
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ DEFAULT_JOBS = [j.name for j in JOBS.values() if j.default_on]
 
 PAIR_TTL = timedelta(minutes=10)
 ACTION_TTL = timedelta(seconds=60)  # a job nobody picked up by then never runs
+PREFIX = {"pc": "vh_", "phone": "vp_"}  # of a device's key
 MAX_DEVICES = 10
 MAX_LAUNCH = 30
 MAX_RESULT = 200_000
@@ -104,18 +106,22 @@ def clean_launch_list(items: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 # -- pairing ----------------------------------------------------------------------------
-def new_pairing_code(db: Session, user_id: str) -> tuple[str, datetime]:
+def new_pairing_code(db: Session, user_id: str, kind: str = "pc") -> tuple[str, datetime]:
     """A fresh code; any older unused code of this person stops working."""
     if len(list(db.scalars(select(Device.id).where(Device.user_id == user_id)))) >= MAX_DEVICES:
-        raise DeviceError(f"You can pair at most {MAX_DEVICES} PCs. Remove one first.")
+        raise DeviceError(f"You can pair at most {MAX_DEVICES} devices. Remove one first.")
     db.execute(delete(DevicePairing).where(DevicePairing.user_id == user_id))
     # 12 characters from an alphabet without look-alikes, shown as XXXX-XXXX-XXXX.
     alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     raw = "".join(secrets.choice(alphabet) for _ in range(12))
     code = f"{raw[:4]}-{raw[4:8]}-{raw[8:]}"
     expires = datetime.now(UTC) + PAIR_TTL
-    db.add(DevicePairing(user_id=user_id, code_hash=_sha(_norm_code(code)), expires_at=expires))
-    audit(db, user_id, "device.pair_code")
+    db.add(
+        DevicePairing(
+            user_id=user_id, code_hash=_sha(_norm_code(code)), kind=kind, expires_at=expires
+        )
+    )
+    audit(db, user_id, "device.pair_code", kind=kind)
     return code, expires
 
 
@@ -123,33 +129,34 @@ def _norm_code(code: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", code.upper())
 
 
-def pair(db: Session, code: str, name: str) -> tuple[Device, str]:
+def pair(db: Session, code: str, name: str, kind: str = "pc") -> tuple[Device, str]:
     """Trades a valid code for a device and its key. Raises DeviceError."""
     name = clean_name(name)
     p = db.scalar(select(DevicePairing).where(DevicePairing.code_hash == _sha(_norm_code(code))))
-    if p is None or _aware(p.expires_at) <= datetime.now(UTC):
+    if p is None or p.kind != kind or _aware(p.expires_at) <= datetime.now(UTC):
         raise DeviceError("That code is wrong or has expired. Make a new one in Vero's Settings.")
     db.delete(p)  # single use
-    token = "vh_" + secrets.token_urlsafe(32)
+    token = PREFIX[kind] + secrets.token_urlsafe(32)
     device = Device(
         user_id=p.user_id,
         name=name,
         token_hash=_sha(token),
-        jobs=list(DEFAULT_JOBS),
+        kind=kind,
+        jobs=list(DEFAULT_JOBS) if kind == "pc" else [],
         launch_list=[],
         last_seen_at=datetime.now(UTC),
     )
     db.add(device)
     db.flush()
-    audit(db, p.user_id, "device.paired", device=device.id, name=name)
+    audit(db, p.user_id, "device.paired", device=device.id, name=name, kind=kind)
     return device, token
 
 
-def device_for_token(db: Session, token: str | None) -> Device | None:
-    if not token or not token.startswith("vh_") or len(token) > 100:
+def device_for_token(db: Session, token: str | None, kind: str = "pc") -> Device | None:
+    if not token or not token.startswith(PREFIX[kind]) or len(token) > 100:
         return None
     d = db.scalar(select(Device).where(Device.token_hash == _sha(token)))
-    if d is None or not hmac.compare_digest(d.token_hash, _sha(token)):
+    if d is None or d.kind != kind or not hmac.compare_digest(d.token_hash, _sha(token)):
         return None
     return d
 
@@ -161,6 +168,9 @@ def view(d: Device) -> dict[str, Any]:
     return {
         "id": d.id,
         "name": d.name,
+        "kind": d.kind,
+        "alerts": d.alerts,
+        "previews": d.previews,
         "jobs": [j for j in d.jobs if j in JOBS],
         "launch_list": d.launch_list,
         "paused": d.paused,
@@ -196,8 +206,14 @@ def change(
     jobs: list[str] | None = None,
     paused: bool | None = None,
     launch_list: list[dict[str, str]] | None = None,
+    alerts: bool | None = None,
+    previews: bool | None = None,
 ) -> Device:
     d = owned(db, user_id, device_id)
+    if d.kind == "phone" and (jobs is not None or launch_list is not None):
+        raise DeviceError("Vero can't ask a phone to do anything.")
+    if d.kind != "phone" and (alerts is not None or previews is not None):
+        raise DeviceError("Only phones have message alerts.")
     changed: dict[str, Any] = {}
     if name is not None:
         d.name = clean_name(name)
@@ -214,6 +230,12 @@ def change(
     if launch_list is not None:
         d.launch_list = clean_launch_list(launch_list)
         changed["launch_list"] = [i["name"] for i in d.launch_list]
+    if alerts is not None:
+        d.alerts = changed["alerts"] = alerts
+    if previews is not None:
+        d.previews = changed["previews"] = previews
+        if not previews:
+            forget_texts(db, d.id)
     if paused or jobs is not None:
         _expire_queued(db, d.id)  # nothing switched off runs afterwards
     audit(db, user_id, "device.changed", device=d.id, **changed)
