@@ -278,6 +278,8 @@ class ClaudeProvider:
         self._client_factory = client_factory
         # Claude processes started ahead of a turn (see _Spare), by the options they run.
         self._spares: dict[str, _Spare] = {}
+        # Finished turns whose Claude process is still shutting down (see stream).
+        self._closing: set[asyncio.Task[None]] = set()
 
     def models(self) -> list[ModelInfo]:
         return [
@@ -476,9 +478,13 @@ class ClaudeProvider:
 
         content = user_content(prompt, request, history)
 
+        over = False  # the reply has ended: only closing its process is left
+
         async def pump() -> None:
+            nonlocal over
             try:
                 async for ev in self._run(options, content, spare):
+                    over = over or isinstance(ev, TurnDone | TurnError)
                     queue.put_nowait(ev)
                     if isinstance(ev, TurnDone) and request.prewarm and ev.session_id:
                         # The next turn of this conversation resumes this session: start
@@ -495,7 +501,12 @@ class ClaudeProvider:
             while (ev := await queue.get()) is not None:
                 yield ev
         finally:
-            if not task.done():
+            if over and not task.done():
+                # Cancelled now, the SDK would stop closing half-way and leave the Claude
+                # process running for good. Enough of those and no new one can start.
+                self._closing.add(task)
+                task.add_done_callback(self._closing.discard)
+            elif not task.done():
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
