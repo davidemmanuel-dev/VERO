@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
   todo_list: "Checked to-dos",
   knowledge_search: "Searched your documents",
   todo_add: "Added a to-do",
+  todo_update: "Changed a to-do",
   todo_complete: "Completed a to-do",
   todo_delete: "Deleted a to-do",
   files_list: "Listed files",

@@ -61,7 +61,9 @@ SECRET_SHAPE = re.compile(r"^[A-Za-z0-9_-]{32,256}$")
 PAIR_COMMAND = re.compile(r"^/(?:start|pair)(?:@\w+)?\s+([A-Za-z0-9]{6,12})\s*$")
 CALLBACK = re.compile(r"^(ok|no):([0-9a-f]{32})$")
 # Writes that only touch Vero's own notes and to-dos: the only ones a button may approve.
-BUTTON_TOOLS = frozenset({"notes_create", "notes_update", "todo_add", "todo_complete"})
+BUTTON_TOOLS = frozenset(
+    {"notes_create", "notes_update", "todo_add", "todo_update", "todo_complete"}
+)
 TURN_TIMEOUT = 300.0
 MAX_MESSAGE = 4000
 QUEUED_MESSAGE = (

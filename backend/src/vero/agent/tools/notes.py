@@ -109,6 +109,17 @@ class TodoAdd(ToolArgs):
     )
 
 
+class TodoUpdate(ToolArgs):
+    id: str = ObjId
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    remind_at: AwareDatetime | None = Field(
+        default=None, description="The new reminder time, ISO 8601 with a timezone offset"
+    )
+    clear_reminder: bool = Field(
+        default=False, description="Keep the todo but take its reminder time away"
+    )
+
+
 class TodoId(ToolArgs):
     id: str = ObjId
 
@@ -155,6 +166,24 @@ async def _todo_add(ctx: ToolContext, a: TodoAdd) -> str:
         return f"Added {todo_line(t, datetime.now(UTC))[2:]}"
 
 
+async def _todo_update(ctx: ToolContext, a: TodoUpdate) -> str:
+    if a.title is None and a.remind_at is None and not a.clear_reminder:
+        raise ToolError("Nothing to update")
+    if a.remind_at is not None and a.clear_reminder:
+        raise ToolError("Give a new time or clear the reminder, not both")
+    with ctx.db.session() as db:
+        t = _todo(ctx, db, a.id)
+        if a.remind_at is not None and t.done:
+            raise ToolError("That todo is already done; add a new one for another reminder")
+        if a.title is not None:
+            t.title = a.title
+        if a.remind_at is not None or a.clear_reminder:
+            # reminded_at goes too: a reminder already sent must ring again at its new time.
+            t.remind_at, t.reminded_at = a.remind_at, None
+        db.commit()
+        return f"Updated {todo_line(t, datetime.now(UTC))[2:]}"
+
+
 async def _todo_complete(ctx: ToolContext, a: TodoId) -> str:
     with ctx.db.session() as db:
         t = _todo(ctx, db, a.id)
@@ -197,6 +226,14 @@ TODO_TOOLS = [
         TodoAdd,
         "write",
         _todo_add,
+    ),
+    ToolSpec(
+        "todo_update",
+        "Change a todo's title or reminder time. Use this to move or reword one, instead of "
+        "adding a second and deleting the first.",
+        TodoUpdate,
+        "write",
+        _todo_update,
     ),
     ToolSpec("todo_complete", "Mark a todo done.", TodoId, "write", _todo_complete),
     ToolSpec("todo_delete", "Delete a todo.", TodoId, "write", _todo_delete),
