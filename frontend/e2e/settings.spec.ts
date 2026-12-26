@@ -204,6 +204,7 @@ test("settings: pick which of this device's voices reads aloud; cloud voices are
 
   // Kept on this device.
   await page.reload();
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   settings = await openSettings(page);
   await expect(settings.getByRole("combobox", { name: "Voice on this device" })).toHaveValue("hazel");
   await settings.getByRole("combobox", { name: "Voice on this device" }).selectOption({ label: "Automatic (system default)" });

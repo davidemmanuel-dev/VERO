@@ -584,7 +584,12 @@ shell tools. Vero disables all of that explicitly:
     `test_long_chat_is_compacted_automatically`, `test_failed_summary_still_answers`,
     `test_summary_applies_only_to_its_branch`.
 - ✅ (M6) **Skills.** Only the user (in the app, with session and CSRF) or the operator (files
-  on the server) can write a skill; there is no tool that creates or edits one. A chat sees only
+  on the server) can write a skill. The model's only skill-writing tool, `skill_propose` (used by
+  `/learn`), stores a *suggestion*: switched off, never listed to a model or usable until the
+  user reads it in full and presses Save (enabling it any other way is refused). It is refused
+  in a reply that read outside content, once per reply, and at most 5 wait at a time
+  (`test_suggested_skill_waits_for_save`, `test_no_skill_suggestion_after_outside_content`,
+  `test_skill_suggestion_limits`). A chat sees only
   names and descriptions until the model calls `skill_use` or the user starts a message with
   `/name`. Skills refuse invisible and control characters, are length-capped (300-character
   description, 20,000-character instructions, 50 per user, 64 KB per file), and slash-invoked

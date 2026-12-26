@@ -47,6 +47,20 @@ def _out(m: Memory) -> MemoryOut:
     return MemoryOut.model_validate(m, from_attributes=True)
 
 
+def _with_replaced(items: list[Memory]) -> list[MemoryOut]:
+    """Each suggestion that updates a memory shows the saved text it would replace."""
+    saved = {m.id: m.content for m in items if m.status == "active"}
+    out: list[MemoryOut] = []
+    for m in items:
+        o = _out(m)
+        if m.status == "pending" and m.replaces_id:
+            o.replaces_content = saved.get(m.replaces_id)
+            if o.replaces_content is None:
+                o.replaces_id = None  # the old memory is gone: it's a plain suggestion now
+        out.append(o)
+    return out
+
+
 def _owned(db: Session, user: User, mid: str) -> Memory:
     m = get_memory(db, user.id, mid)
     if m is None:
@@ -67,7 +81,7 @@ def memories(
         available=s.enable_memory,
         enabled=request.app.state.prefs.value(db, user, "memory.enabled"),
         max_items=s.memory_max_items,
-        items=[_out(m) for m in list_memories(db, user.id)],
+        items=_with_replaced(list_memories(db, user.id)),
     )
 
 

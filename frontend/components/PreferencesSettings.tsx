@@ -47,6 +47,11 @@ export const CHOICE_LABEL: Record<string, string> = {
   ig: "Igbo",
   ha: "Hausa",
   detect: "Detect it",
+  balanced: "Balanced",
+  brief: "Brief",
+  warm: "Warm",
+  playful: "Playful",
+  direct: "Direct",
 };
 const label = (v: unknown) => (typeof v === "string" ? (CHOICE_LABEL[v] ?? v) : String(v));
 
@@ -173,6 +178,23 @@ function Control({
       />
     );
   }
+  if (item.kind === "text") {
+    return (
+      <textarea
+        aria-label={name}
+        maxLength={item.high || undefined}
+        rows={3}
+        defaultValue={typeof value === "string" ? value : ""}
+        key={String(value)}
+        disabled={disabled}
+        placeholder="For example: I'm a nursing student in Lagos. Keep answers short."
+        onBlur={(e) => {
+          if (e.target.value.trim() !== (typeof value === "string" ? value : "")) onChange(e.target.value);
+        }}
+        className={`${field} w-full min-w-0 flex-1`}
+      />
+    );
+  }
   if (item.kind === "choice" || item.kind === "model") {
     return (
       <select
@@ -220,12 +242,12 @@ export function Preferences() {
             .filter((i) => i.group === g && i.personal)
             .map((i) => (
               <div key={i.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <div className="min-w-0 flex-1">
+                <div className={i.kind === "text" ? "w-full" : "min-w-0 flex-1"}>
                   <div className="text-sm">{i.label}</div>
                   {i.help && <div className="text-xs text-zinc-500">{i.help}</div>}
                   <Provenance item={i} />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className={`flex items-center gap-2 ${i.kind === "text" ? "w-full" : ""}`}>
                   <Control
                     item={i}
                     name={i.label}
@@ -521,7 +543,7 @@ export function Workspace() {
       )}
       <ul aria-label="Settings for everyone" className="space-y-2">
         {prefs.items
-          .filter((i) => i.kind !== "shortcuts")
+          .filter((i) => i.kind !== "shortcuts" && i.kind !== "text")
           .map((i) => (
             <WorkspaceRow key={i.key} item={i} />
           ))}

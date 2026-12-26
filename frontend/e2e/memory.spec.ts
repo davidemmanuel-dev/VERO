@@ -2,7 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { openSidebarIfMobile, signIn } from "./helpers";
 
 async function propose(page: Page, content: string) {
-  await page.getByLabel("Message", { exact: true }).fill(`tool: memory_propose {"content": "${content}"}`);
+  // Sent twice: if a similar memory is already saved (other test runs share the account),
+  // the first call only reports it and the second one, insisting, makes the suggestion.
+  // Otherwise the second call finds the suggestion already waiting.
+  const call = `tool: memory_propose {"content": "${content}"}`;
+  await page.getByLabel("Message", { exact: true }).fill(`${call}\n${call}`);
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.locator('article[data-role="assistant"]').last()).toHaveAttribute("data-status", "complete");
 }

@@ -24,7 +24,7 @@ from vero.agent.tools.base import ToolContext
 from vero.agent.tools.code import TRUSTABLE_TOOLS
 from vero.agent.tools.google_tools import account_tools
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
-from vero.agent.tools.skills import SKILL_USE
+from vero.agent.tools.skills import SKILL_PROPOSE, SKILL_USE
 from vero.config import Settings
 from vero.db import Database
 from vero.models import (
@@ -76,8 +76,16 @@ from vero.services.modes import pick_model, turn_mode
 from vero.services.prefs import Prefs
 from vero.services.research import RESEARCH_TOOLS
 from vero.services.router import Route, classify
-from vero.services.skills import invoked_block, skills_block, slash_skill, usable_skills
+from vero.services.skills import (
+    invoked_block,
+    learn_block,
+    learn_request,
+    skills_block,
+    slash_skill,
+    usable_skills,
+)
 from vero.services.spoken import caller_name, spoken_block
+from vero.services.style import style_block
 
 # parent_id value for "continue the branch being shown" (message ids are positive).
 CURRENT_BRANCH = -1
@@ -614,6 +622,12 @@ class ChatService:
             # caching matches from the start): skills change least, then memories, and
             # the chat's summary (added below) changes most.
             system_extra = ""
+            if user is not None:
+                # The user's tone and note change least of all, so they come first.
+                system_extra += style_block(
+                    self.prefs.value(db, user, "chat.style"),
+                    self.prefs.value(db, user, "chat.about_me"),
+                )
             if runtime is not None and SKILL_USE.name in runtime.tools:
                 system_extra += skills_block(skills)
             if memory_read:
@@ -627,11 +641,16 @@ class ChatService:
                 )
             model_content = content
             invoked = slash_skill(content)
+            learn = learn_request(content)
+            if learn is not None and any(k.name == "learn" for k in skills):
+                learn = None  # the user's own skill called "learn" wins
             if connection_prompt is not None:
                 # A connection's prompt: its text is outside content.
                 model_content = connection_prompt
                 if runtime is not None:
                     runtime.tainted = True
+            elif learn is not None and runtime is not None and SKILL_PROPOSE.name in runtime.tools:
+                model_content = learn_block(learn)
             elif invoked is not None:
                 skill = next((k for k in skills if k.name == invoked), None)
                 if skill is not None:
@@ -876,6 +895,11 @@ class ChatService:
         if skills_on:
             # Like memory, skills are the user's own: kept whatever the preset lists.
             tools[SKILL_USE.name] = SKILL_USE
+        lasting = conv is not None and not conv.temporary
+        if s.enable_skills and unattended is None and tools and lasting:
+            # Only a suggestion: it is switched off until the user saves it. Not in a
+            # temporary chat, which leaves nothing behind.
+            tools[SKILL_PROPOSE.name] = SKILL_PROPOSE
         if only_tools is not None:  # [] = no tools at all
             tools = {n: t for n, t in tools.items() if n in only_tools}
         agent_defs: dict[str, tuple[str, str, list[str]]] = {}

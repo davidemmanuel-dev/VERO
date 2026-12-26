@@ -617,7 +617,19 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
   const loadSkills = useCallback(async () => {
     try {
       const list = await api.skills();
-      setSkills(list.available ? list.items.filter((s) => s.enabled) : []);
+      const usable = list.available ? list.items.filter((s) => s.enabled) : [];
+      // Built in: "/learn" asks Vero to write a skill from this chat, for you to review.
+      if (list.available && !usable.some((s) => s.name === "learn"))
+        usable.push({
+          id: null,
+          name: "learn",
+          description: "Save what we just did as a skill (you check it first)",
+          instructions: "",
+          enabled: true,
+          source: "mine",
+          updated_at: null,
+        });
+      setSkills(usable);
     } catch {
       // Optional: the panel shows errors when opened.
     }

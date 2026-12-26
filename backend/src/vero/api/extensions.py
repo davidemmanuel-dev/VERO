@@ -48,6 +48,7 @@ def _out(v: sk.SkillView) -> SkillOut:
         enabled=v.enabled,
         source=v.source,
         updated_at=v.updated_at,
+        suggested=v.suggested,
     )
 
 
@@ -123,6 +124,20 @@ def update_skill(
         )
     except sk.SkillError as exc:
         raise HTTPException(400, str(exc)) from None
+    db.commit()
+    return _out(sk.view(skill))
+
+
+@router.post("/skills/{sid}/accept", response_model=SkillOut)
+def accept_skill(
+    sid: ObjId, user: User = Depends(current_user), db: Session = Depends(get_db)
+) -> SkillOut:
+    """Save a skill Vero suggested (edit it first with PATCH if needed)."""
+    skill = _own(db, user, sid)
+    try:
+        sk.accept(db, skill)
+    except sk.SkillError as exc:
+        raise HTTPException(409, str(exc)) from None
     db.commit()
     return _out(sk.view(skill))
 

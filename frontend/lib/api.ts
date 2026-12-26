@@ -423,6 +423,9 @@ export type Memory = {
   conversation_id: string | null;
   created_at: string;
   updated_at: string;
+  /** A suggestion that updates a saved memory: saving it replaces that one. */
+  replaces_id?: string | null;
+  replaces_content?: string | null;
 };
 export type MemoryList = { available: boolean; enabled: boolean; max_items: number; items: Memory[] };
 
@@ -440,6 +443,8 @@ export type Skill = {
   // Prompts from MCP connections: which connection, and what they ask for.
   connection?: string | null;
   arguments?: { name: string; description: string; required: boolean }[];
+  /** Written by Vero (/learn): not used until you read it and press Save. */
+  suggested?: boolean;
 };
 export type SkillList = { available: boolean; max_items: number; items: Skill[] };
 export type SkillInput = { name: string; description: string; instructions: string };
@@ -494,7 +499,7 @@ export type PrefItem = {
   label: string;
   group: string;
   help: string;
-  kind: "choice" | "bool" | "int" | "model" | "shortcuts";
+  kind: "choice" | "bool" | "int" | "model" | "shortcuts" | "text";
   choices: (string | number)[];
   ordered: boolean;
   personal: boolean;
@@ -876,6 +881,7 @@ export const api = {
   updateSkill: (id: string, body: Partial<SkillInput> & { enabled?: boolean }) =>
     request<Skill>("PATCH", `/api/skills/${id}`, body),
   deleteSkill: (id: string) => request<void>("DELETE", `/api/skills/${id}`),
+  acceptSkill: (id: string) => request<Skill>("POST", `/api/skills/${id}/accept`),
   mcp: () => request<McpOverview>("GET", "/api/mcp"),
   approveMcpTool: (server: string, tool: string, approve: boolean) =>
     request<McpOverview>("POST", "/api/mcp/approvals", { server, tool, approve }),

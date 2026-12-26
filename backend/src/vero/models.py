@@ -460,6 +460,9 @@ class Memory(Base):
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # A suggestion that corrects or updates an older memory: approving it replaces that
+    # one. Not a foreign key: the old memory may be deleted meanwhile, which is fine.
+    replaces_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
@@ -818,6 +821,10 @@ class Skill(Base):
     description: Mapped[str] = mapped_column(String(300))
     instructions: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Written by Vero from a chat ("/learn") and not yet saved by the user: never used
+    # until they review it and press Save.
+    suggested: Mapped[bool] = mapped_column(Boolean, default=False)
+    conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
