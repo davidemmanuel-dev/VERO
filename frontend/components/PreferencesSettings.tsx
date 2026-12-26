@@ -191,7 +191,7 @@ function Control({
         onBlur={(e) => {
           if (e.target.value.trim() !== (typeof value === "string" ? value : "")) onChange(e.target.value);
         }}
-        className={`${field} w-full sm:w-80`}
+        className={`${field} w-full min-w-0 flex-1`}
       />
     );
   }
@@ -242,12 +242,12 @@ export function Preferences() {
             .filter((i) => i.group === g && i.personal)
             .map((i) => (
               <div key={i.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <div className="min-w-0 flex-1">
+                <div className={i.kind === "text" ? "w-full" : "min-w-0 flex-1"}>
                   <div className="text-sm">{i.label}</div>
                   {i.help && <div className="text-xs text-zinc-500">{i.help}</div>}
                   <Provenance item={i} />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className={`flex items-center gap-2 ${i.kind === "text" ? "w-full" : ""}`}>
                   <Control
                     item={i}
                     name={i.label}
