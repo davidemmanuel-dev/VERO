@@ -26,6 +26,7 @@ from vero.models import (
     Memory,
     Message,
     NotifySettings,
+    PhoneMessage,
     Preset,
     ShareLink,
     Skill,
@@ -254,15 +255,26 @@ def export_user(db: Session, user: User) -> dict[str, Any]:
             for g in goals
         ],
         "voice_words": [{"heard": w.heard, "meant": w.meant} for w in voice_words],
-        # Paired PCs (Vero Helper), without their keys.
+        # Paired PCs and phones, without their keys.
         "devices": [
             {
                 "name": d.name,
+                "kind": d.kind,
                 "jobs": d.jobs,
                 "launch_list": d.launch_list,
                 "created_at": _iso(d.created_at),
             }
             for d in db.scalars(select(Device).where(Device.user_id == user.id))
+        ],
+        # Message notifications a paired phone passed on (kept two days).
+        "phone_messages": [
+            {
+                "app": m.app,
+                "sender": m.sender,
+                "text": m.text,
+                "received_at": _iso(m.received_at),
+            }
+            for m in db.scalars(select(PhoneMessage).where(PhoneMessage.user_id == user.id))
         ],
         "urgent_calls": (
             {

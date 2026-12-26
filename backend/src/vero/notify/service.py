@@ -7,7 +7,9 @@ held and sent when the quiet hours end; the in-app list still gets it at once.
 
 What is sent is written by Vero's own templates (a task's name, "3 actions wait for your
 approval", a watcher's kind): never text from a web page, an email or the model, so an
-outside page can't put a message (or a phishing link) on the user's phone. The details stay
+outside page can't put a message (or a phishing link) on the user's phone. The one exception
+is who a phone message is from (services/phone.py): a short name with links, addresses and
+numbers taken out, which the phone had already shown. The details stay
 in Vero, behind the login. Sending to the user's own verified channels is not an action on
 their behalf, so it needs no approval; it can't reach anyone else.
 """

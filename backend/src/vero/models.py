@@ -1081,7 +1081,8 @@ class UsageEvent(Base):
 
 
 class Device(Base):
-    """A PC running the Vero Helper, paired by its owner with a one-time code.
+    """A PC running the Vero Helper, or a phone running Vero Phone (`kind`), paired by its
+    owner with a one-time code.
 
     The helper proves who it is with its own random key; only the key's sha256 is kept.
     `jobs` are the helper jobs the owner switched on (services/devices.py JOBS); every
@@ -1098,8 +1099,29 @@ class Device(Base):
     # Apps and websites "open" may start: [{"name": "Spotify", "target": "spotify"}, ...]
     launch_list: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str] = mapped_column(String(8), default="pc")  # pc | phone
+    # Phones only: tell the person about new messages; keep the first words of each.
+    alerts: Mapped[bool] = mapped_column(Boolean, default=True)
+    previews: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
     last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class PhoneMessage(Base):
+    """A message notification a paired phone passed on (services/phone.py). Outside
+    content, already cleaned; `text` is empty unless the person switched previews on."""
+
+    __tablename__ = "phone_messages"
+    __table_args__ = (UniqueConstraint("device_id", "key", name="uq_phone_messages_device_key"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(64))  # sha256 of the phone's own id for it
+    app: Mapped[str] = mapped_column(String(24))
+    sender: Mapped[str] = mapped_column(String(80))
+    text: Mapped[str] = mapped_column(String(300), default="")
+    received_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
 
 
 class DevicePairing(Base):
@@ -1110,6 +1132,7 @@ class DevicePairing(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(8), default="pc")  # a PC's code can't pair a phone
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 

@@ -66,4 +66,5 @@ a notification (on your phone too, if you turned notifications on there) that op
 Your phone is where you talk to Vero and approve these jobs: open Vero (installed from
 Chrome, see [phone.md](phone.md)), and tap **Approve** or **Deny**. Vero does not control
 the phone itself: on Android that needs accessibility access, which could read and tap
-everything on the phone, including banking apps.
+everything on the phone, including banking apps. The separate
+[Vero Phone](phone-alerts.md) app only passes on who messaged you, from the apps you tick.

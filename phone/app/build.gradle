@@ -1,0 +1,39 @@
+plugins { id "com.android.application" }
+
+// No libraries on purpose: the app that sees your notifications holds only the code in this
+// folder. The test tools aren't shipped.
+android {
+    namespace "dev.vero.phone"
+    compileSdk 35
+    defaultConfig {
+        applicationId "dev.vero.phone"
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+    // Signed only when a key is given (never one from the repository).
+    def keystore = System.getenv("VERO_PHONE_KEYSTORE")
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("VERO_PHONE_KEYSTORE_PASSWORD")
+                keyAlias "vero-phone"
+                keyPassword System.getenv("VERO_PHONE_KEYSTORE_PASSWORD")
+            }
+        }
+        buildTypes { release { signingConfig signingConfigs.release } }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions { unitTests { includeAndroidResources true } }
+    lint { warningsAsErrors false; abortOnError true }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.14.1"
+}

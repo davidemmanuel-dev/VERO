@@ -148,12 +148,15 @@ function AgendaSection({ agenda }: { agenda: Agenda | null }) {
 function MorningSetting({
   reviews,
   inbox,
+  phone,
   busy,
   act,
 }: {
   reviews: Reviews | null;
   /** The "unread email in the check-in" preference (off unless you turn it on). */
   inbox: PrefItem | null;
+  /** The "phone messages in the check-in" preference (off unless you turn it on). */
+  phone: PrefItem | null;
   busy: boolean;
   act: (fn: () => Promise<unknown>) => Promise<boolean>;
 }) {
@@ -169,8 +172,8 @@ function MorningSetting({
         {m?.private && <LocalOnly />}
       </div>
       <p className="text-xs text-zinc-500">
-        Each morning: the few things that matter today, a nudge on your goals, what&apos;s waiting for you and new
-        suggestions. It only writes; it can&apos;t act.
+        Each morning: the few things that matter today, a short plan that moves your work and study goals forward,
+        what&apos;s waiting for you and new suggestions. It only writes; it can&apos;t act.
         {m && !m.private && " A cloud model writes it; sensitive goals are left out."}
       </p>
       <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
@@ -201,6 +204,22 @@ function MorningSetting({
             <span className="text-zinc-200">Include unread email</span>: who wrote and the subject, from the last day
             (never the message itself). Needs Gmail connected.
             {inbox.locked_by && " Set by the owner."}
+          </span>
+        </label>
+      )}
+      {phone && (
+        <label className="flex items-start gap-2 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={phone.value === true}
+            disabled={busy || !!phone.locked_by}
+            onChange={(e) => void act(() => api.setPref("review.phone", e.target.checked))}
+          />
+          <span>
+            <span className="text-zinc-200">Include phone messages</span>: who wrote overnight and on which app. Needs a
+            phone paired in Settings → Devices.
+            {phone.locked_by && " Set by the owner."}
           </span>
         </label>
       )}
@@ -624,6 +643,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
   const [briefing, setBriefing] = useState<ScheduledTask | null | undefined>(undefined);
   const [canSearch, setCanSearch] = useState(false);
   const [inboxPref, setInboxPref] = useState<PrefItem | null>(null);
+  const [phonePref, setPhonePref] = useState<PrefItem | null>(null);
   const [agenda, setAgenda] = useState<Agenda | null>(null);
   const [needs, setNeeds] = useState<NeedsYou[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -654,8 +674,14 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
         .catch(() => setNeeds([]));
       api
         .prefs()
-        .then((p) => setInboxPref(p.items.find((x) => x.key === "review.inbox") ?? null))
-        .catch(() => setInboxPref(null));
+        .then((p) => {
+          setInboxPref(p.items.find((x) => x.key === "review.inbox") ?? null);
+          setPhonePref(p.items.find((x) => x.key === "review.phone") ?? null);
+        })
+        .catch(() => {
+          setInboxPref(null);
+          setPhonePref(null);
+        });
       setSuggestions(s);
       setGoals(g);
       setKinds(k);
@@ -822,7 +848,7 @@ export default function TodayPanel({ onClose, onChanged, onOpenTasks }: Props) {
           )}
         </section>
 
-        {reviews !== null && <MorningSetting inbox={inboxPref} key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
+        {reviews !== null && <MorningSetting inbox={inboxPref} phone={phonePref} key={`morning:${reviews.morning?.task_id ?? "new"}`} reviews={reviews} busy={busy} act={act} />}
 
         {briefing !== undefined && (
           <NewsBriefing

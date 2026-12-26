@@ -246,6 +246,10 @@ export type Device = {
   name: string;
   jobs: string[];
   launch_list: LaunchItem[];
+  kind: "pc" | "phone";
+  /** Phones only. */
+  alerts: boolean;
+  previews: boolean;
   paused: boolean;
   online: boolean;
   last_seen_at: string | null;
@@ -253,7 +257,14 @@ export type Device = {
 };
 export type DeviceActivity = { id: string; device: string; job: string; status: string; created_at: string };
 export type DevicesOverview = { devices: Device[]; jobs: DeviceJob[]; recent: DeviceActivity[] };
-export type DeviceChange = { name?: string; jobs?: string[]; paused?: boolean; launch_list?: LaunchItem[] };
+export type DeviceChange = {
+  name?: string;
+  jobs?: string[];
+  paused?: boolean;
+  launch_list?: LaunchItem[];
+  alerts?: boolean;
+  previews?: boolean;
+};
 
 export type RemoteApprovalStatus = {
   available: boolean;
@@ -766,7 +777,8 @@ export const api = {
   unpairTelegram: () => request<void>("DELETE", "/api/telegram"),
   setupTelegram: () => request<{ ok: boolean }>("POST", "/api/telegram/setup"),
   devices: () => request<DevicesOverview>("GET", "/api/devices"),
-  devicePairingCode: () => request<{ code: string; expires_at: string }>("POST", "/api/devices/pairing-code"),
+  devicePairingCode: (kind: Device["kind"] = "pc") =>
+    request<{ code: string; expires_at: string }>("POST", "/api/devices/pairing-code", { kind }),
   changeDevice: (id: string, body: DeviceChange) => request<Device>("PATCH", `/api/devices/${id}`, body),
   removeDevice: (id: string) => request<void>("DELETE", `/api/devices/${id}`),
   disconnectAllDevices: () => request<{ removed: number }>("POST", "/api/devices/disconnect-all"),

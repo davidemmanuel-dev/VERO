@@ -25,6 +25,7 @@ from vero.agent.runtime import TOOL_TIMEOUT, Unattended, urls_in
 from vero.agent.tools.base import ToolContext, ToolError, ToolInputError
 from vero.agent.tools.devices import BY_JOB as DEVICE_TOOLS
 from vero.agent.tools.google_tools import BY_SERVICE, account_tools
+from vero.agent.tools.phone import PHONE_MESSAGES
 from vero.agent.tools.registry import MEMORY_TOOL_NAMES, tools_for_chat
 from vero.config import Settings
 from vero.db import Database
@@ -42,6 +43,8 @@ from vero.models import (
 )
 from vero.security.redact import redact
 from vero.services.audit import audit
+from vero.services.phone import OVERNIGHT, has_phone
+from vero.services.phone import lines as message_lines
 from vero.services.schedule import (
     Schedule,
     ScheduleError,
@@ -127,6 +130,8 @@ def account_tools_of(db: Session, user_id: str) -> dict[str, Any]:
     devices = db.scalars(select(Device).where(Device.user_id == user_id, Device.paused.is_(False)))
     for job in {j for d in devices for j in d.jobs}:
         tools.update({t.name: t for t in DEVICE_TOOLS.get(job, ())})
+    if has_phone(db, user_id):
+        tools[PHONE_MESSAGES.name] = PHONE_MESSAGES
     return tools
 
 
@@ -504,12 +509,16 @@ class TaskRunner:
     async def _run(self, task_id: str, trigger: str) -> str | None:
         calendar: list[CalEvent] | None = None
         inbox: list[str] | None = None
+        messages: list[str] | None = None
         with self.db.session() as db:
             peek = db.get(ScheduledTask, task_id)
             morning = peek is not None and peek.review == "morning"
             uid, tz = (peek.user_id, peek.timezone) if peek is not None else ("", "UTC")
             owner = db.get(User, uid) if morning else None
             want_inbox = bool(owner and self.chat.prefs.value(db, owner, "review.inbox"))
+            if owner and self.chat.prefs.value(db, owner, "review.phone") and has_phone(db, uid):
+                since = datetime.now(UTC) - OVERNIGHT
+                messages = message_lines(db, uid, since, zone(tz))
         if morning:  # today's events, read before the run (read-only; None if not connected)
             from vero.services.followups import check_replies
             from vero.services.reviews import calendar_today, inbox_today
@@ -557,7 +566,9 @@ class TaskRunner:
             if t.review:  # facts from the database; the model only writes, with no tools
                 from vero.services.reviews import build_prompt
 
-                prompt = build_prompt(db, t, datetime.now(UTC), calendar=calendar, inbox=inbox)
+                prompt = build_prompt(
+                    db, t, datetime.now(UTC), calendar=calendar, inbox=inbox, messages=messages
+                )
                 only = []
             else:
                 local = datetime.now(UTC).astimezone(zone(t.timezone))
