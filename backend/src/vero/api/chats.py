@@ -312,6 +312,7 @@ async def send_message(
         artifact_id=body.artifact_id,
         research=body.research,
         spoken=body.spoken,
+        timezone=body.timezone,
     )
 
 
@@ -320,7 +321,9 @@ async def retry_message(
     cid: str, mid: int, body: RetryIn, request: Request, user: User = Depends(current_user)
 ) -> StreamingResponse:
     """Answer again: a new version of the reply, beside the old one."""
-    return await _turn_response(request, user, cid, "", body.model, [], retry_of=mid)
+    return await _turn_response(
+        request, user, cid, "", body.model, [], retry_of=mid, timezone=body.timezone
+    )
 
 
 async def _turn_response(
@@ -336,6 +339,7 @@ async def _turn_response(
     artifact_id: str | None = None,
     research: bool = False,
     spoken: bool = False,
+    timezone: str | None = None,
 ) -> StreamingResponse:
     try:
         events = await request.app.state.chat.run_turn(
@@ -349,6 +353,7 @@ async def _turn_response(
             artifact_id=artifact_id,
             research=research,
             spoken=spoken and not research,
+            timezone=timezone,
         )
     except (
         AttachmentError,

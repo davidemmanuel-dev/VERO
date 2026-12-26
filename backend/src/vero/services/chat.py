@@ -60,6 +60,7 @@ from vero.services import artifacts as artifacts_svc
 from vero.services import research as research_svc
 from vero.services import selfcheck
 from vero.services.branches import newest_leaf, path_to
+from vero.services.clock import now_block, user_zone
 from vero.services.compaction import (
     KEEP_RECENT_MANUAL,
     SUMMARY_SYSTEM_PROMPT,
@@ -325,6 +326,7 @@ class ChatService:
         artifact_id: str | None = None,
         research: bool = False,
         spoken: bool = False,
+        timezone: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield SSE-ready events: start, [compacting, compacted], delta*, then done or error.
 
@@ -335,6 +337,7 @@ class ChatService:
         unattended: nobody is watching (a scheduled task): nothing waits for a click, and
         anything beyond reading is queued for the user's approval (see agent/runtime.py).
         only_tools: narrow the tools to these names (a task's allowed tools).
+        timezone: where the user is (IANA name), for the time told to the model.
 
         Raises ConversationNotFoundError / UnknownModelError / ConversationBusyError /
         BranchError / AttachmentError before the first event, so the API can answer with
@@ -376,6 +379,7 @@ class ChatService:
             research=research,
             route=route,
             spoken=spoken,
+            timezone=timezone,
         )
         self._busy.add(conversation_id)
         return self._stream(user_id, prep)
@@ -464,6 +468,7 @@ class ChatService:
         research: bool = False,
         route: Route | None = None,
         spoken: bool = False,
+        timezone: str | None = None,
     ) -> dict[str, Any]:
         if research:
             if not self.settings.enable_research or unattended is not None:
@@ -654,6 +659,9 @@ class ChatService:
                         )
             if artifact_id and runtime is not None and "artifact_update" in runtime.tools:
                 model_text += artifacts_svc.turn_note(db, user_id, conv.id, artifact_id)
+            if unattended is None or unattended.task_id is None:
+                # A scheduled run's prompt already says when it runs.
+                model_text = now_block(user_zone(db, user_id, timezone)) + model_text
             if spoken:
                 model_text = spoken_block(caller_name(db, user)) + model_text
 
