@@ -191,6 +191,15 @@ def test_suggested_skill_waits_for_save(owner: TestClient, app: FastAPI) -> None
     assert "skill.suggested" in acts and "skill.accepted" in acts
 
 
+def test_a_temporary_chat_leaves_no_skill_behind(owner: TestClient, app: FastAPI) -> None:
+    chat = owner.post("/api/chats", json={"model": "fake:tools", "temporary": True})
+    assert chat.status_code in (200, 201), chat.text
+    outs = _tool_outputs(_send(owner, chat.json()["id"], LEARN_CALL))
+    assert not any(status == "done" for status, _ in outs)
+    with app.state.db.session() as db:
+        assert db.scalar(select(Skill)) is None
+
+
 def test_skill_suggestion_limits(owner: TestClient, app: FastAPI) -> None:
     cid = new_chat(owner, model="fake:tools")
     # One per reply; a taken name is refused.

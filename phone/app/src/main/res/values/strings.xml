@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vero Phone</string>
+    <string name="intro">Tells your own Vero when someone messages you. It only reads notifications from the apps you tick. It can\'t open your chats, reply, or control your phone.</string>
+    <string name="step_pair">1. Pair with Vero</string>
+    <string name="pair_help">In Vero: Settings → Devices → Pair a phone. Tailscale must be on.</string>
+    <string name="address">Vero\'s address (https://…ts.net)</string>
+    <string name="code">Pairing code</string>
+    <string name="phone_name">A name for this phone</string>
+    <string name="pair">Pair</string>
+    <string name="pairing">Pairing…</string>
+    <string name="paired">Paired with %1$s</string>
+    <string name="unpair">Disconnect this phone</string>
+    <string name="step_access">2. Allow notification access</string>
+    <string name="access_on">On. You can switch it off here any time.</string>
+    <string name="access_off">Off. Android will ask you to switch on Vero Phone. Android\'s warning is worded for all notifications; Vero Phone ignores every app you don\'t tick.</string>
+    <string name="open_access">Open notification access</string>
+    <string name="step_apps">3. Pick the apps</string>
+    <string name="no_apps">None of the messaging apps Vero knows are installed.</string>
+    <string name="pause">Pause</string>
+    <string name="last_never">Nothing sent yet.</string>
+    <string name="last_ok">Last reached Vero: %1$s</string>
+    <string name="last_error">Couldn\'t reach Vero. It will try again. (%1$s)</string>
+    <string name="removed">Vero no longer knows this phone. Pair it again.</string>
+    <string name="bad_address">Use Vero\'s https address, like https://my-pc.tail1234.ts.net</string>
+    <string name="previews_on">Vero keeps the first words of each message. Change it in Vero: Settings → Devices.</string>
+    <string name="previews_off">Only the app and who wrote are sent, never the message.</string>
+</resources>

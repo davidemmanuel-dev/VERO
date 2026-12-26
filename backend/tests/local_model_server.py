@@ -33,6 +33,8 @@ class Handler(BaseHTTPRequestHandler):
             if m.get("role") == "user":
                 c = m.get("content")
                 last = c if isinstance(c, str) else " ".join(p.get("text", "") for p in c)
+        if last.startswith("<now>"):  # the time note (services/clock.py)
+            last = last.split("</now>\n\n", 1)[-1]
         if not req.get("stream"):
             body = json.dumps({"choices": [{"message": {"content": "Local chat"}}]}).encode()
             self.send_response(200)

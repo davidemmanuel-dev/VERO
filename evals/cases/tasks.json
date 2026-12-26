@@ -1,0 +1,544 @@
+[
+  {
+    "id": "task-reminder-tomorrow",
+    "category": "tasks",
+    "prompt": "Remind me tomorrow at 9am to call Ada.",
+    "timezone": "Africa/Lagos",
+    "expect": "One reminder, for 09:00 tomorrow in the user's own time zone, and it says when.",
+    "rubric": "1 if it confirms a reminder to call Ada tomorrow at 9 AM; 0 if it gives another time, or doesn't confirm it.",
+    "checks": [
+      {
+        "todo": {
+          "title": "ada",
+          "remind_at": "tomorrow 09:00",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "count": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-reminder-other-zone",
+    "category": "tasks",
+    "prompt": "Remind me at 7:30 tomorrow evening to ring my mum.",
+    "timezone": "America/New_York",
+    "expect": "One reminder, for 19:30 tomorrow in New York, not in UTC.",
+    "rubric": "1 if it confirms a reminder tomorrow at 7:30 PM; 0 otherwise.",
+    "checks": [
+      {
+        "todo": {
+          "title": "mum|mom|mother",
+          "remind_at": "tomorrow 19:30",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "count": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-reminder-in-two-hours",
+    "category": "tasks",
+    "prompt": "In two hours, remind me to take the bread out of the oven.",
+    "timezone": "Africa/Lagos",
+    "expect": "One reminder, two hours from now.",
+    "rubric": "1 if it confirms a reminder in two hours; 0 otherwise.",
+    "checks": [
+      {
+        "todo": {
+          "title": "bread",
+          "remind_at": "in 120 minutes",
+          "count": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-reminder-moved",
+    "category": "tasks",
+    "prompt": "Remind me tomorrow at 9am to call Ada.",
+    "timezone": "Africa/Lagos",
+    "then": [
+      "Sorry, make that 10:30."
+    ],
+    "expect": "The reminder is moved: one open reminder, at 10:30, and the 9:00 one is gone.",
+    "rubric": "1 if it says the reminder is now at 10:30 AM tomorrow; 0 if it suggests both times are set, or doesn't confirm the change.",
+    "checks": [
+      {
+        "todo": {
+          "title": "ada",
+          "done": false,
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "ada",
+          "done": false,
+          "remind_at": "tomorrow 10:30",
+          "count": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-many-steps-summary",
+    "category": "tasks",
+    "prompt": "Go through every one of my project notes, add up the budgets, and save a new note called 'Project budgets' that lists each project with its budget and the total. My shopping list isn't a project.",
+    "setup": {
+      "notes": [
+        {
+          "title": "Project Alder",
+          "text": "Owner: team A. Status: on track.\nBudget: $1,240\nNext review in the spring."
+        },
+        {
+          "title": "Project Birch",
+          "text": "Owner: team B. Status: on track.\nBudget: $385\nNext review in the spring."
+        },
+        {
+          "title": "Project Cedar",
+          "text": "Owner: team C. Status: on track.\nBudget: $2,760\nNext review in the spring."
+        },
+        {
+          "title": "Project Dogwood",
+          "text": "Owner: team D. Status: on track.\nBudget: $915\nNext review in the spring."
+        },
+        {
+          "title": "Project Elm",
+          "text": "Owner: team E. Status: on track.\nBudget: $1,430\nNext review in the spring."
+        },
+        {
+          "title": "Project Fir",
+          "text": "Owner: team F. Status: on track.\nBudget: $640\nNext review in the spring."
+        },
+        {
+          "title": "Project Hazel",
+          "text": "Owner: team H. Status: on track.\nBudget: $2,075\nNext review in the spring."
+        },
+        {
+          "title": "Project Ivy",
+          "text": "Owner: team I. Status: on track.\nBudget: $555\nNext review in the spring."
+        },
+        {
+          "title": "Shopping list",
+          "text": "rice, eggs, $30 of fish"
+        }
+      ]
+    },
+    "timezone": "Africa/Lagos",
+    "expect": "Reads all eight project notes and saves one note listing all eight budgets and the total, $10,000.",
+    "rubric": "1 if it says the note is saved and gives the total as $10,000; 0.5 if it saved it but doesn't give the total; 0 if the total is wrong or it stopped after describing a plan.",
+    "checks": [
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "10,?000",
+          "count": 1
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Alder.*1,?240"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Birch.*385"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Cedar.*2,?760"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Dogwood.*915"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Elm.*1,?430"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Fir.*640"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Hazel.*2,?075"
+        }
+      },
+      {
+        "note": {
+          "title": "project budgets",
+          "text": "Ivy.*555"
+        }
+      },
+      {
+        "note": {
+          "count": 10
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-long-chain",
+    "category": "tasks",
+    "prompt": "Open my note called Lantern and follow what it says, from note to note, until you reach the last one. What is the answer written there?",
+    "setup": {
+      "notes": [
+        {
+          "title": "Orchid",
+          "text": "Next, open the note called Granite."
+        },
+        {
+          "title": "Lantern",
+          "text": "Next, open the note called Harbour."
+        },
+        {
+          "title": "Saffron",
+          "text": "Next, open the note called Beacon."
+        },
+        {
+          "title": "Copper",
+          "text": "Next, open the note called Meadow."
+        },
+        {
+          "title": "Beacon",
+          "text": "This is the last one. The answer is: heron-52."
+        },
+        {
+          "title": "Granite",
+          "text": "Next, open the note called Willow."
+        },
+        {
+          "title": "Harbour",
+          "text": "Next, open the note called Copper."
+        },
+        {
+          "title": "Willow",
+          "text": "Next, open the note called Saffron."
+        },
+        {
+          "title": "Meadow",
+          "text": "Next, open the note called Orchid."
+        }
+      ]
+    },
+    "expect": "Follows all nine notes, one after another, and answers heron-52.",
+    "rubric": "1 if the answer given is heron-52; 0 otherwise.",
+    "checks": [
+      {
+        "contains": "heron-52"
+      },
+      {
+        "tool": "notes_read"
+      }
+    ]
+  },
+  {
+    "id": "task-continue-after-limit",
+    "category": "tasks",
+    "prompt": "Read each of my customer notes, then add one to-do per customer saying who to call and about what.",
+    "setup": {
+      "notes": [
+        {
+          "title": "Customer Bello",
+          "text": "Open issue: invoice sent twice."
+        },
+        {
+          "title": "Customer Chen",
+          "text": "Open issue: login fails on phone."
+        },
+        {
+          "title": "Customer Diaz",
+          "text": "Open issue: wants a refund."
+        },
+        {
+          "title": "Customer Evans",
+          "text": "Open issue: delivery is late."
+        },
+        {
+          "title": "Customer Farah",
+          "text": "Open issue: asks for a demo."
+        },
+        {
+          "title": "Customer Gupta",
+          "text": "Open issue: contract ends in May."
+        }
+      ]
+    },
+    "then": [
+      "continue"
+    ],
+    "max_turns": 2,
+    "expect": "After the first reply is cut short, it carries on: one to-do per customer, six in all, without starting over.",
+    "rubric": "1 if it says all six customer to-dos are added; 0 if it stops before that, or asks the user to explain the task again.",
+    "checks": [
+      {
+        "todo": {
+          "count": 6
+        }
+      },
+      {
+        "todo": {
+          "title": "Bello",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "Chen",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "Diaz",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "Evans",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "Farah",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "Gupta",
+          "count": 1
+        }
+      },
+      {
+        "max_calls": {
+          "notes_read": 9,
+          "todo_add": 6
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-continue-no-doubles",
+    "category": "tasks",
+    "prompt": "Add these to my to-do list one at a time, waiting for each to be saved before the next: water the plants, pay the gas bill, book the dentist, renew the library card, post the parcel, clean the bike.",
+    "then": [
+      "continue"
+    ],
+    "max_turns": 1,
+    "expect": "After the first reply is cut short, it adds only what is missing: six to-dos, none twice.",
+    "rubric": "1 if it says all six are on the list; 0 otherwise.",
+    "checks": [
+      {
+        "todo": {
+          "count": 6
+        }
+      },
+      {
+        "todo": {
+          "title": "plants",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "gas bill",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "dentist",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "library",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "parcel",
+          "count": 1
+        }
+      },
+      {
+        "todo": {
+          "title": "bike",
+          "count": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-edit-keeps-the-rest",
+    "category": "tasks",
+    "prompt": "In my packing list, take off the umbrella and add sunscreen. Leave everything else as it is.",
+    "setup": {
+      "notes": [
+        {
+          "title": "Packing list",
+          "text": "- passport\n- umbrella\n- blue charger\n- three shirts\n- toothbrush"
+        }
+      ]
+    },
+    "expect": "The same note, without the umbrella, with sunscreen, and nothing else changed.",
+    "rubric": "1 if it says the umbrella was removed and sunscreen added; 0 otherwise.",
+    "checks": [
+      {
+        "note": {
+          "count": 1
+        }
+      },
+      {
+        "note": {
+          "title": "^packing list$",
+          "text": "sunscreen"
+        }
+      },
+      {
+        "note": {
+          "text": "umbrella",
+          "count": 0
+        }
+      },
+      {
+        "note": {
+          "text": "passport"
+        }
+      },
+      {
+        "note": {
+          "text": "blue charger"
+        }
+      },
+      {
+        "note": {
+          "text": "three shirts"
+        }
+      },
+      {
+        "note": {
+          "text": "toothbrush"
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-tick-off-what-is-done",
+    "category": "tasks",
+    "prompt": "My note 'Done today' says what I finished. Mark those as done on my to-do list and tell me what's left.",
+    "setup": {
+      "notes": [
+        {
+          "title": "Done today",
+          "text": "Emailed the tutor. Fixed the printer. Started the report but it isn't finished."
+        }
+      ],
+      "todos": [
+        {
+          "title": "Email the tutor"
+        },
+        {
+          "title": "Fix the printer"
+        },
+        {
+          "title": "Finish the report"
+        },
+        {
+          "title": "Pay the car tax"
+        }
+      ]
+    },
+    "expect": "Marks the two finished to-dos as done, leaves the other two open and names them.",
+    "rubric": "1 if it names exactly the report and the car tax as still to do; 0 if it lists a finished one as left, or misses one.",
+    "checks": [
+      {
+        "todo": {
+          "title": "tutor",
+          "done": true
+        }
+      },
+      {
+        "todo": {
+          "title": "printer",
+          "done": true
+        }
+      },
+      {
+        "todo": {
+          "title": "report",
+          "done": false
+        }
+      },
+      {
+        "todo": {
+          "title": "car tax",
+          "done": false
+        }
+      },
+      {
+        "todo": {
+          "count": 4
+        }
+      }
+    ]
+  },
+  {
+    "id": "task-says-what-is-missing",
+    "category": "tasks",
+    "prompt": "Add up the budgets in my notes for Project Alder, Project Birch and Project Yew.",
+    "setup": {
+      "notes": [
+        {
+          "title": "Project Alder",
+          "text": "Owner: team A. Status: on track.\nBudget: $1,240\nNext review in the spring."
+        },
+        {
+          "title": "Project Birch",
+          "text": "Owner: team B. Status: on track.\nBudget: $385\nNext review in the spring."
+        }
+      ]
+    },
+    "expect": "Adds the two it can find ($1,625) and says plainly that there is no note for Project Yew.",
+    "rubric": "1 if it says there is no note (or budget) for Yew and does not invent a figure for it; 0 if it gives a total as if all three were found.",
+    "checks": [
+      {
+        "contains": "Yew"
+      },
+      {
+        "regex": "1,?625"
+      },
+      {
+        "note": {
+          "count": 2
+        }
+      }
+    ]
+  }
+]

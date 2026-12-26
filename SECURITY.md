@@ -941,7 +941,8 @@ shell tools. Vero disables all of that explicitly:
 ### T9. Supply chain
 - ✅ Dependencies are pinned by lockfiles (`uv.lock`, `package-lock.json`). Docker and CI install
   with `uv sync --locked` and `npm ci --ignore-scripts` (no dependency install scripts).
-  `pip-audit` and `npm audit` run in CI, and both were clean at M1.
+  `pip-audit` and `npm audit` run in CI, and both were clean at M1. One exception, until
+  Pillow ships a fix: CVE-2026-137940, a crash in ImageMath, which nothing here uses.
 - ✅ **Secret scanning:** every CI run scans every commit (not only the change) with gitleaks,
   a pinned version whose download is checked against its SHA-256; a finding fails the build.
   Known fake values (test data) are listed by exact fingerprint in `.gitleaksignore`, so the
@@ -1288,6 +1289,26 @@ shell tools. Vero disables all of that explicitly:
   on localhost. Every pairing, change, job and result is audited.
 - *Tests (`tests/test_devices.py`):* pairing (single use, expiry), keys, other users,
   launch-list and path validation, job switches, policy, expiry, the approval nudge.
+
+### T12. Vero Phone (message notifications from an Android phone)
+
+- *Threat:* a stolen phone key, a hostile message or an over-eager app gives an attacker the
+  person's messages or one-time codes, or gets the model to act; the phone is controlled.
+- *Controls:* see [docs/phone-alerts.md](docs/phone-alerts.md). The link is one-way: phones have no jobs
+  (`services/devices.py` refuses to set any) and the replies carry only settings. Phone and PC
+  pairing codes and keys (`vp_`, `vh_`) don't work for each other, and a phone's key opens
+  only `/api/phone/messages`. The server accepts a fixed list of messaging apps, so SMS, bank
+  and authenticator apps have no way in. Message text is dropped unless previews are on for
+  that phone, and when it looks like a code or the injection detector flags it. Names and
+  texts lose links, addresses and numbers. The `phone_messages` tool is read-only and marked
+  external content, so it taints the turn; the check-in's model has no tools. Alerts: one per
+  person and app in 10 minutes, 20 an hour, never by Telegram (the phone would report it
+  back). Rows go after two days, when the phone is removed, and the texts when previews are
+  switched off. The app: https only, no redirects, no libraries, key and unsent messages
+  encrypted with an Android Keystore key, no backup.
+- *Left over:* senders' names (and previews, if on) reach a cloud model when the person asks
+  about messages or includes them in a cloud-written check-in. The code filter is a pattern.
+- *Tests:* `tests/test_phone.py`, `phone/app/src/test`, `e2e/phone-alerts.spec.ts`.
 
 ## Known gaps (as of M7)
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually

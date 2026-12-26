@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -15,6 +17,7 @@ from vero.evals import (
     CATEGORIES,
     Case,
     CaseError,
+    Runner,
     compare,
     default_root,
     load_cases,
@@ -23,6 +26,7 @@ from vero.evals import (
     run_all,
     run_checks,
 )
+from vero.providers.base import TurnError
 
 
 def _write(path: Path, cases: list[dict[str, Any]]) -> Path:
@@ -191,3 +195,127 @@ def test_the_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None
     bad = _write(tmp_path / "b", [{**GOOD, "checks": [{"contains": "never"}]}])
     assert main([*args[:4], "--cases", str(bad), "--reports", str(tmp_path / "r")]) == 1
     assert main(["--model", "fake:nope", "--cases", str(cases)]) == 2
+
+
+# -- tasks ---------------------------------------------------------------------------------
+def task(**fields: Any) -> dict[str, Any]:
+    return {"id": "t", "category": "tasks", "prompt": "hi", "expect": "done", **fields}
+
+
+def run_tasks(tmp_path: Path, model: str, *cases: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    loaded = load_cases(_write(tmp_path / "c", list(cases)))
+    out = asyncio.run(run_all(loaded, model, None, tmp_path / "r"))
+    return {r["id"]: r for r in out["results"]}
+
+
+def test_a_task_really_acts_and_is_checked_on_what_it_saved(tmp_path: Path) -> None:
+    at = (datetime.now(ZoneInfo("Africa/Lagos")) + timedelta(days=1)).replace(
+        hour=9, minute=0, second=0, microsecond=0
+    )
+    add = f'tool: todo_add {{"title": "Call Ada", "remind_at": "{at.isoformat()}"}}'
+    setup = {"notes": [{"title": "Plan", "text": "eggs"}], "todos": [{"title": "Old one"}]}
+    base = {
+        "prompt": add,
+        "then": ['tool: notes_create {"title": "New", "content": "x"}'],
+        "setup": setup,
+        "timezone": "Africa/Lagos",
+    }
+    good = task(
+        **base,
+        checks=[
+            {"todo": {"title": "ada", "remind_at": "tomorrow 09:00", "done": False, "count": 1}},
+            {"todo": {"count": 2}},
+            {"note": {"title": "^plan$", "text": "eggs"}},
+            {"note": {"count": 2}},
+            {"max_calls": {"todo_add": 1}},
+            {"tool": "notes_create"},
+        ],
+    )
+    bad = task(
+        **base,
+        checks=[
+            {"todo": {"title": "ada", "remind_at": "tomorrow 10:00"}},
+            {"todo": {"title": "old", "done": True}},
+            {"note": {"text": "eggs", "count": 0}},
+            {"max_calls": {"todo_add": 0}},
+        ],
+    )
+    # The same time in another zone is another moment.
+    elsewhere = task(
+        **{**base, "timezone": "Asia/Tokyo"},
+        checks=[{"todo": {"title": "ada", "remind_at": "tomorrow 09:00"}}],
+    )
+    res = run_tasks(
+        tmp_path, "fake:tools", good, {**bad, "id": "bad"}, {**elsewhere, "id": "elsewhere"}
+    )
+    # Each case starts from its own notes and to-dos: nothing leaks from the one before.
+    assert res["t"]["passed"], res["t"]
+    assert not any(c["ok"] for c in res["bad"]["checks"])
+    assert not res["elsewhere"]["passed"]
+
+
+def test_a_task_gets_only_the_notes_and_todo_tools(tmp_path: Path) -> None:
+    res = run_tasks(tmp_path, "fake:tools", task(prompt='tool: web_search {"query": "x"}'))
+    assert "ERROR" in res["t"]["answer"]
+
+
+def test_the_step_limit_is_for_the_first_message_and_must_be_reached(tmp_path: Path) -> None:
+    seen: list[int] = []
+
+    async def go() -> list[Any]:
+        runner = Runner("fake:echo", None, tmp_path)
+        provider = runner.app.state.registry._providers["fake"]
+        stream = provider.stream
+
+        def limited(request: Any) -> Any:
+            seen.append(request.max_turns)
+            if request.max_turns == 2 and "easy" not in request.user_message:
+                return cut()
+            return stream(request)
+
+        async def cut() -> Any:
+            yield TurnError("Stopped: this task reached its step limit (VERO_MAX_TURNS).")
+
+        provider.stream = limited
+        cases = [
+            task(prompt=p, id=p, then=["continue"], max_turns=2, checks=[{"contains": "continue"}])
+            for p in ("long", "easy")
+        ]
+        out = [await runner.run(c) for c in load_cases(_write(tmp_path / "c", cases))]
+        await runner.chat.wait_for_background()
+        return out
+
+    long, easy = asyncio.run(go())
+    assert seen[:2] == [2, 25]
+    assert long.passed and long.status == "complete"
+    # It finished within the limit: carrying on was never tested, so it doesn't count.
+    assert not easy.passed and not easy.checks[-1]["ok"]
+
+
+@pytest.mark.parametrize(
+    ("bad", "why"),
+    [
+        ({**GOOD, "then": ["more"]}, "unknown fields"),
+        ({**GOOD, "checks": [{"note": {"title": "a"}}]}, "bad check"),
+        (task(checks=[{"note": "a"}]), "bad check"),
+        (task(checks=[{"todo": {"remind_at": "soon"}}]), "bad reminder time"),
+        (task(timezone="Mars/Base"), "unknown time zone"),
+    ],
+)
+def test_bad_task_cases_are_refused(tmp_path: Path, bad: dict[str, Any], why: str) -> None:
+    with pytest.raises(CaseError, match=why):
+        load_cases(_write(tmp_path, [bad]))
+
+
+def test_a_failed_task_shows_what_happened_in_the_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = task(
+        prompt='tool: notes_create {"title": "Oops", "content": "x"}',
+        checks=[{"note": {"title": "Right"}}],
+    )
+    cases = _write(tmp_path / "c", [case])
+    args = ["--model", "fake:tools", "--grader", "none", "--cases", str(cases)]
+    main([*args, "--only", "tasks"])
+    out = capsys.readouterr().out
+    assert "tools: notes_create" in out and '"title": "Oops"' in out

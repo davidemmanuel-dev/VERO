@@ -27,7 +27,7 @@ function seen(d: Device): string {
 /** Vero Helper: pair a PC, choose what Vero may do there, pause it, remove it. */
 export function DevicesSettings() {
   const [info, setInfo] = useState<DevicesOverview | null>(null);
-  const [code, setCode] = useState<{ code: string; expires_at: string } | null>(null);
+  const [code, setCode] = useState<{ code: string; expires_at: string; kind: Device["kind"] } | null>(null);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
   const [busy, setBusy] = useState(false);
 
@@ -66,6 +66,11 @@ export function DevicesSettings() {
         you approve each request in the chat. On each PC, double-click <strong>Vero Helper</strong> in the Vero folder
         and type the code from <em>Pair a PC</em>. Everything Vero asks a PC to do is in the audit log.
       </p>
+      <p className="text-xs text-zinc-500">
+        The <strong>Vero Phone</strong> app for Android tells Vero when someone messages you on WhatsApp, Instagram and
+        other messaging apps you pick. It only reads notifications: it can&apos;t open your chats, reply or control the
+        phone, and Vero never accepts SMS or bank apps.
+      </p>
       {msg.error && (
         <p role="alert" className="text-sm text-red-600">
           {msg.error}
@@ -84,11 +89,23 @@ export function DevicesSettings() {
           disabled={busy}
           onClick={() =>
             void run(async () => {
-              setCode(await api.devicePairingCode());
+              setCode({ ...(await api.devicePairingCode("pc")), kind: "pc" });
             })
           }
         >
           Pair a PC
+        </button>
+        <button
+          type="button"
+          className={btn}
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              setCode({ ...(await api.devicePairingCode("phone")), kind: "phone" });
+            })
+          }
+        >
+          Pair a phone
         </button>
         {info.devices.length > 0 && (
           <button
@@ -96,11 +113,11 @@ export function DevicesSettings() {
             className={btn}
             disabled={busy}
             onClick={() => {
-              if (!window.confirm("Disconnect every PC? Each one has to be paired again to work.")) return;
+              if (!window.confirm("Disconnect every PC and phone? Each one has to be paired again to work.")) return;
               void run(async () => {
                 const r = await api.disconnectAllDevices();
                 setCode(null);
-                return `Disconnected ${r.removed} PC${r.removed === 1 ? "" : "s"}.`;
+                return `Disconnected ${r.removed} device${r.removed === 1 ? "" : "s"}.`;
               });
             }}
           >
@@ -111,7 +128,7 @@ export function DevicesSettings() {
 
       {code && (
         <div className="rounded-lg border border-zinc-300 p-3 dark:border-zinc-700" role="status">
-          <p>Type this code in the Vero Helper on the PC:</p>
+          <p>Type this code in {code.kind === "phone" ? "the Vero Phone app" : "the Vero Helper on the PC"}:</p>
           <p className="my-1 font-mono text-lg tracking-wider">{code.code}</p>
           <p className="text-xs text-zinc-500">
             It works once, until {new Date(code.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
@@ -120,12 +137,16 @@ export function DevicesSettings() {
       )}
 
       {info.devices.length === 0 ? (
-        <p className="text-zinc-500">No PCs paired yet.</p>
+        <p className="text-zinc-500">No PCs or phones paired yet.</p>
       ) : (
         <ul className="space-y-3">
-          {info.devices.map((d) => (
-            <DeviceRow key={d.id} device={d} jobs={info.jobs} busy={busy} run={run} />
-          ))}
+          {info.devices.map((d) =>
+            d.kind === "phone" ? (
+              <PhoneRow key={d.id} device={d} busy={busy} run={run} />
+            ) : (
+              <DeviceRow key={d.id} device={d} jobs={info.jobs} busy={busy} run={run} />
+            ),
+          )}
         </ul>
       )}
 
@@ -146,6 +167,92 @@ export function DevicesSettings() {
   );
 }
 
+type Run = (fn: () => Promise<string | void>) => Promise<void>;
+
+/** Name, last seen, Pause and Remove: the same for PCs and phones. */
+function DeviceHead({ device: d, busy, run }: { device: Device; busy: boolean; run: Run }) {
+  const paused =
+    d.kind === "phone" ? `${d.name} is paused: Vero ignores its messages.` : `${d.name} is paused: Vero can't ask it for anything.`;
+  const gone = d.kind === "phone" ? "Its key stops working at once and its messages are deleted." : "Its key stops working at once.";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="font-medium">
+        {d.name} <span className="text-xs font-normal text-zinc-500">({seen(d)})</span>
+      </span>
+      <span className="flex gap-2">
+        <button
+          type="button"
+          className="vero-chip min-h-9 rounded-full px-3 py-1.5"
+          aria-pressed={d.paused}
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api.changeDevice(d.id, { paused: !d.paused });
+              return d.paused ? `${d.name} is back on.` : paused;
+            })
+          }
+        >
+          {d.paused ? "Resume" : "Pause"}
+        </button>
+        <button
+          type="button"
+          className={btn}
+          disabled={busy}
+          onClick={() => {
+            if (!window.confirm(`Remove ${d.name}? ${gone}`)) return;
+            void run(async () => {
+              await api.removeDevice(d.id);
+              return `${d.name} removed.`;
+            });
+          }}
+        >
+          Remove
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function PhoneRow({ device: d, busy, run }: { device: Device; busy: boolean; run: Run }) {
+  return (
+    <li className="space-y-2 rounded-lg border border-zinc-300 p-3 dark:border-zinc-700" aria-label={d.name}>
+      <DeviceHead device={d} busy={busy} run={run} />
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={d.alerts}
+          disabled={busy}
+          onChange={(e) => void run(async () => void (await api.changeDevice(d.id, { alerts: e.target.checked })))}
+        />
+        <span>
+          Tell me about new messages
+          <span className="block text-xs text-zinc-500">
+            The app and who wrote, sent where your notifications go (not to Telegram).
+          </span>
+        </span>
+      </label>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={d.previews}
+          disabled={busy}
+          onChange={(e) => void run(async () => void (await api.changeDevice(d.id, { previews: e.target.checked })))}
+        />
+        <span>
+          Keep the first words of each message
+          <span className="block text-xs text-zinc-500">
+            So Vero can say what a message is about. A cloud model sees them when you ask about your messages, and in the
+            morning check-in if you include messages there. Codes are left out. Switching this off deletes them.
+          </span>
+        </span>
+      </label>
+      <p className="text-xs text-zinc-500">Vero forgets messages after two days. Pick the apps in Vero Phone.</p>
+    </li>
+  );
+}
+
 function DeviceRow({
   device: d,
   jobs,
@@ -155,7 +262,7 @@ function DeviceRow({
   device: Device;
   jobs: DevicesOverview["jobs"];
   busy: boolean;
-  run: (fn: () => Promise<string | void>) => Promise<void>;
+  run: Run;
 }) {
   const [list, setList] = useState<LaunchItem[]>(d.launch_list);
   const [newName, setNewName] = useState("");
@@ -180,41 +287,7 @@ function DeviceRow({
 
   return (
     <li className="space-y-2 rounded-lg border border-zinc-300 p-3 dark:border-zinc-700" aria-label={d.name}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">
-          {d.name} <span className="text-xs font-normal text-zinc-500">({seen(d)})</span>
-        </span>
-        <span className="flex gap-2">
-          <button
-            type="button"
-            className="vero-chip min-h-9 rounded-full px-3 py-1.5"
-            aria-pressed={d.paused}
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await api.changeDevice(d.id, { paused: !d.paused });
-                return d.paused ? `${d.name} is back on.` : `${d.name} is paused: Vero can't ask it for anything.`;
-              })
-            }
-          >
-            {d.paused ? "Resume" : "Pause"}
-          </button>
-          <button
-            type="button"
-            className={btn}
-            disabled={busy}
-            onClick={() => {
-              if (!window.confirm(`Remove ${d.name}? Its key stops working at once.`)) return;
-              void run(async () => {
-                await api.removeDevice(d.id);
-                return `${d.name} removed.`;
-              });
-            }}
-          >
-            Remove
-          </button>
-        </span>
-      </div>
+      <DeviceHead device={d} busy={busy} run={run} />
 
       <fieldset className="space-y-1">
         <legend className="text-xs text-zinc-500">What Vero may ask this PC to do (each one waits for your OK)</legend>

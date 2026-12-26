@@ -243,13 +243,17 @@ NAMES = frozenset(t.name for group in BY_JOB.values() for t in group)
 
 
 def device_tools(db: Any, user_id: str) -> dict[str, ToolSpec]:
-    """The helper tools this person's PCs allow right now."""
+    """The helper tools this person's PCs allow right now, and reading a phone's messages."""
+    from vero.agent.tools.phone import PHONE_MESSAGES
     from vero.models import Device
+    from vero.services.phone import has_phone
 
     with db.session() as s:
+        phone = has_phone(s, user_id)
         jobs = {
             j
             for d in s.query(Device).filter(Device.user_id == user_id, Device.paused.is_(False))
             for j in d.jobs
         }
-    return {t.name: t for job in jobs for t in BY_JOB.get(job, ())}
+    tools = {t.name: t for job in jobs for t in BY_JOB.get(job, ())}
+    return {**tools, PHONE_MESSAGES.name: PHONE_MESSAGES} if phone else tools

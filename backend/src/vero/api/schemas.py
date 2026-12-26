@@ -286,10 +286,13 @@ class SendIn(In):
     research: bool = False
     # Said aloud and answered aloud (a call, Hey Vero, the mic): a short spoken reply.
     spoken: bool = False
+    # The browser's time zone (IANA name), so "tomorrow at 9" means the user's 9.
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class RetryIn(In):
     model: ModelId | None = None
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class BranchIn(In):

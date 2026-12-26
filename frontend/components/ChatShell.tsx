@@ -1432,7 +1432,7 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
             speakerRef.current?.unlock();
             setCall({ open: true, started: true, wake: true });
           })
-          .catch(() => undefined)
+          .catch(() => setError("Vero heard something but couldn't check it: the speech service didn't answer."))
           .finally(() => (confirming.current = false));
       },
       onError: (m) => {

@@ -21,7 +21,8 @@ and opens your browser ([details](docs/getting-started.md#on-windows-the-easy-wa
 `Stop Vero` turns it off. `Set Up Extras` turns on voice, web search, local AI, Telegram
 and Google, asking about each ([docs/extras.md](docs/extras.md)). `Vero Helper` pairs a PC so Vero can
 do a few jobs there (messages, apps, files in one folder, lock, volume), each one asked
-first ([docs/helper.md](docs/helper.md)).
+first ([docs/helper.md](docs/helper.md)). The `Vero Phone` Android app tells Vero when someone
+messages you ([docs/phone-alerts.md](docs/phone-alerts.md)).
 
 ```bash
 cp .env.example .env
@@ -186,7 +187,7 @@ All settings are environment variables (see [.env.example](.env.example)):
 | `VERO_BACKUP_DIR` | `<data dir>/backups` | Where backups go. Point it at another disk or a synced folder |
 | `VERO_BACKUP_INTERVAL_HOURS` / `VERO_BACKUP_KEEP` | `24` / `7` | How often the server makes a backup (`0`: only by hand) and how many to keep |
 | `VERO_PRIVATE_MODEL` | first local model | The model new Private chats, private scheduled tasks and private reviews use, e.g. `ollama:llama3` |
-| `VERO_MAX_TURNS` / `VERO_MAX_BUDGET_USD` | `8` / `0.50` | Caps on every Claude agent run |
+| `VERO_MAX_TURNS` / `VERO_MAX_BUDGET_USD` | `25` / `1.00` | Caps on every Claude agent run |
 | `VERO_DEEP_MAX_BUDGET_USD` | `1.00` | Cost cap for a turn in Deep mode |
 | `VERO_SETUP_TOKEN` | random, logged | First-run setup code |
 | `VERO_SECRET_KEY` | generated into `data/secret.key` | Fernet key for secrets in the DB (2FA seeds). Back it up |
