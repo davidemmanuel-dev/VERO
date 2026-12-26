@@ -16,8 +16,10 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    TypeDecorator,
     UniqueConstraint,
 )
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from vero.db import Base
@@ -31,6 +33,17 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
+class UtcDateTime(TypeDecorator[datetime]):
+    """A moment, stored as UTC. SQLite keeps no offset: without this, "09:00+01:00" was
+    saved as 09:00 and read back as 09:00 UTC, so a reminder came an hour late."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return value.astimezone(UTC) if value is not None and value.tzinfo is not None else value
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -38,7 +51,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(16))  # owner | admin | user
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
     # TOTP 2FA. Secrets are Fernet-encrypted (security/crypto.py); recovery codes are
     # stored as sha256 hashes. totp_last_step blocks replay of an already-used code.
     totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -62,8 +75,8 @@ class AuthSession(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     # sha256 of the cookie token; the raw token is never stored.
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
 class Preset(Base):
@@ -78,10 +91,8 @@ class Preset(Base):
     knowledge: Mapped[list[str]] = mapped_column(JSON, default=list)
     # Thinking mode for new chats with this preset (None: the person's default).
     mode: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class Conversation(Base):
@@ -121,14 +132,12 @@ class Conversation(Base):
     # Chat this one was branched from (no foreign key: the original may be deleted).
     forked_from: Mapped[str | None] = mapped_column(String(32), nullable=True)
     total_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
     # Temporary chat: no memory, hidden from the chat list and search, and erased at
     # expires_at. Chosen when the chat is created; it can't be changed afterwards.
     temporary: Mapped[bool] = mapped_column(Boolean, default=False)
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, index=True
-    )
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True, index=True)
     # Private chat: answered only by a local model, with no tools, no memory, no sharing
     # and no embeddings of its files (see services/chat.py). Chosen when the chat is
     # created; it can't be changed afterwards.
@@ -166,7 +175,7 @@ class Message(Base):
     check: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     # How the Auto mode chose this reply's mode ("auto: quick, rules: a greeting").
     route: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class AuditLog(Base):
@@ -178,7 +187,7 @@ class AuditLog(Base):
     )
     action: Mapped[str] = mapped_column(String(64))
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class Invite(Base):
@@ -190,9 +199,9 @@ class Invite(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     role: Mapped[str] = mapped_column(String(16))  # admin | user
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     used_by: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -206,7 +215,7 @@ class MfaChallenge(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
     attempts: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -223,11 +232,9 @@ class RemoteApprovalSettings(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # Wrong PINs in a row, across calls; at the limit the PIN is locked for a while.
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
-    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    locked_until: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class RateEvent(Base):
@@ -255,9 +262,9 @@ class RemoteApprovalSession(Base):
     action_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class PermissionRule(Base):
@@ -268,7 +275,7 @@ class PermissionRule(Base):
     effect: Mapped[str] = mapped_column(String(8))  # allow | deny | ask
     tool: Mapped[str] = mapped_column(String(64))
     domain: Mapped[str | None] = mapped_column(String(253), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class Note(Base):
@@ -278,10 +285,8 @@ class Note(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(200))
     content: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class Todo(Base):
@@ -292,11 +297,11 @@ class Todo(Base):
     title: Mapped[str] = mapped_column(String(300))
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     # A todo with remind_at is a reminder; due reminders are listed first.
-    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remind_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     # When the reminder was sent (so it's sent once).
-    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminded_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class Goal(Base):
@@ -316,13 +321,9 @@ class Goal(Base):
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
     # [{"at": iso time, "text": "..."}], newest last.
     progress: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
-    last_progress_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    last_progress_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class FollowUp(Base):
@@ -340,12 +341,12 @@ class FollowUp(Base):
     # Optional: their email address, so Vero can notice a reply (it checks only that an
     # email from them arrived; it never reads it).
     email: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     done: Mapped[bool] = mapped_column(Boolean, default=False)
     # Urgent: a reply is told at once, and Vero calls if calls are on.
     urgent: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class Suggestion(Base):
@@ -370,8 +371,8 @@ class Suggestion(Base):
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
     # new | accepted | dismissed; a mute marker is muted | off
     status: Mapped[str] = mapped_column(String(10), default="new")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class KnowledgeBase(Base):
@@ -385,7 +386,7 @@ class KnowledgeBase(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     # Sensitive: never searched for, or embedded by, a cloud service (see SECURITY.md).
     sensitive: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class Document(Base):
@@ -417,7 +418,7 @@ class Document(Base):
     pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Model used for this document's chunk vectors (None = keyword search only).
     embedding_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class Chunk(Base):
@@ -459,10 +460,8 @@ class Memory(Base):
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class GraphEntity(Base):
@@ -488,10 +487,8 @@ class GraphEntity(Base):
     # Vector of "name (kind): description" when an embedding service is configured.
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class GraphRelation(Base):
@@ -518,17 +515,15 @@ class GraphRelation(Base):
         ForeignKey("graph_relations.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # When it happened (or is due); facts without one are dated by when they were noted.
-    happened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    happened_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     status: Mapped[str] = mapped_column(String(16))  # pending | active
     source: Mapped[str] = mapped_column(String(16))  # user | assistant
     flagged: Mapped[bool] = mapped_column(Boolean, default=False)
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class ScheduledTask(Base):
@@ -547,7 +542,7 @@ class ScheduledTask(Base):
     kind: Mapped[str] = mapped_column(String(8))  # once | cron | event
     schedule_text: Mapped[str] = mapped_column(String(200))
     cron: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    run_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     timezone: Mapped[str] = mapped_column(String(64))
     # Tools a run may use; [] = every tool the user has (acting ones still queue).
     tools: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -558,10 +553,8 @@ class ScheduledTask(Base):
     # cloud); it may read sensitive memories.
     private: Mapped[bool] = mapped_column(Boolean, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    next_run_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, index=True
-    )
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True, index=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     retries: Mapped[int] = mapped_column(Integer, default=0)  # failed attempts in a row
     # Where to tell the user a run finished: push | email | telegram (the in-app list always).
     # None: the user's default channels.
@@ -572,10 +565,8 @@ class ScheduledTask(Base):
     conversation_id: Mapped[str | None] = mapped_column(
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class ConnectedAccount(Base):
@@ -592,12 +583,10 @@ class ConnectedAccount(Base):
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
     tokens: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted JSON
     # When the credential was last used, and when it stops working (services/connectors.py).
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class OAuthState(Base):
@@ -610,7 +599,7 @@ class OAuthState(Base):
     provider: Mapped[str] = mapped_column(String(16))
     verifier: Mapped[str] = mapped_column(Text)  # PKCE verifier, encrypted
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
 class TelegramLink(Base):
@@ -629,9 +618,9 @@ class TelegramLink(Base):
         ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
     # When the credential was last used, and when it stops working (services/connectors.py).
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class TelegramPairing(Base):
@@ -641,7 +630,7 @@ class TelegramPairing(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(code)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
 class SyncSource(Base):
@@ -658,24 +647,20 @@ class SyncSource(Base):
     folder: Mapped[str] = mapped_column(String(500), default="")
     secret: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted (Notion token)
     # When the credential was last used, and when it stops working (services/connectors.py).
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     knowledge_base_id: Mapped[str | None] = mapped_column(
         ForeignKey("knowledge_bases.id", ondelete="SET NULL"), nullable=True
     )
     interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    next_sync_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, index=True
-    )
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_sync_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True, index=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     last_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
     last_result: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class SyncItem(Base):
@@ -714,10 +699,8 @@ class Watcher(Base):
     near: Mapped[str | None] = mapped_column(String(200), nullable=True)  # price: text by it
     interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    next_check_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, index=True
-    )
-    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_check_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True, index=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     last_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_value: Mapped[str | None] = mapped_column(String(64), nullable=True)
     snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)  # page text, capped
@@ -727,10 +710,8 @@ class Watcher(Base):
     notify_channels: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     # Urgent: when it sees what it watches for, Vero calls if calls are on.
     urgent: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class WatchEvent(Base):
@@ -747,7 +728,7 @@ class WatchEvent(Base):
     summary: Mapped[str] = mapped_column(Text)
     value: Mapped[str | None] = mapped_column(String(64), nullable=True)
     seen: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class TaskRun(Base):
@@ -768,8 +749,8 @@ class TaskRun(Base):
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     actions: Mapped[int] = mapped_column(Integer, default=0)  # pending actions it created
     message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class PendingAction(Base):
@@ -795,8 +776,8 @@ class PendingAction(Base):
     tainted: Mapped[bool] = mapped_column(Boolean, default=False)  # outside content was read
     status: Mapped[str] = mapped_column(String(16), index=True)  # pending|done|failed|denied
     result: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class McpTool(Base):
@@ -820,11 +801,9 @@ class McpTool(Base):
     approved_by: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    approved_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class Skill(Base):
@@ -839,10 +818,8 @@ class Skill(Base):
     description: Mapped[str] = mapped_column(String(300))
     instructions: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class McpCredential(Base):
@@ -858,11 +835,9 @@ class McpCredential(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     # When the credential was last used, and when it stops working (services/connectors.py).
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    last_used_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class KnownDevice(Base):
@@ -877,8 +852,8 @@ class KnownDevice(Base):
     fingerprint: Mapped[str] = mapped_column(String(64))
     label: Mapped[str] = mapped_column(String(80))
     last_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    first_seen: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class ToolPolicy(Base):
@@ -892,9 +867,7 @@ class ToolPolicy(Base):
     updated_by: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class WorkspaceSetting(Base):
@@ -911,7 +884,7 @@ class WorkspaceSetting(Base):
     updated_by: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class ShareLink(Base):
@@ -930,9 +903,9 @@ class ShareLink(Base):
     messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     # Who may open it: "members" (signed in here) or "public" (anyone with the link).
     scope: Mapped[str] = mapped_column(String(16))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     views: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -951,10 +924,8 @@ class Artifact(Base):
     kind: Mapped[str] = mapped_column(String(16))
     title: Mapped[str] = mapped_column(String(200))
     version: Mapped[int] = mapped_column(Integer, default=1)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class ArtifactVersion(Base):
@@ -971,7 +942,7 @@ class ArtifactVersion(Base):
     # Who made it: vero (a tool call), user (edited in the panel) or restore.
     source: Mapped[str] = mapped_column(String(8))
     restored_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class VoiceClip(Base):
@@ -987,7 +958,7 @@ class VoiceClip(Base):
     media_type: Mapped[str] = mapped_column(String(40))
     data: Mapped[bytes] = mapped_column(LargeBinary)
     transcript: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class Notification(Base):
@@ -1003,24 +974,22 @@ class Notification(Base):
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(String(500), default="")
     link: Mapped[str] = mapped_column(String(200), default="/")  # a path in the app
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
-    )
-    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, index=True)
+    read_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     pending: Mapped[list[str]] = mapped_column(JSON, default=list)
     delivered: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     # normal | important (a call if not seen within ESCALATE_AFTER) | urgent (a call now)
     level: Mapped[str] = mapped_column(String(10), default="normal")
-    acked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acked_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     # When an unseen important alert turns into a call; when a missed one calls again.
-    escalate_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    recall_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalate_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    recall_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     # The call placed for it, and how it ended (answered | missed | …), asked of the
     # provider afterwards (no webhook).
     call_sid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     call_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    call_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class PushSubscription(Base):
@@ -1032,7 +1001,7 @@ class PushSubscription(Base):
     p256dh: Mapped[str] = mapped_column(String(200))
     auth: Mapped[str] = mapped_column(String(100))
     label: Mapped[str] = mapped_column(String(100), default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class NotifySettings(Base):
@@ -1046,10 +1015,10 @@ class NotifySettings(Base):
     email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    code_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     code_attempts: Mapped[int] = mapped_column(Integer, default=0)
     codes_sent: Mapped[int] = mapped_column(Integer, default=0)  # in the current hour
-    codes_window: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    codes_window: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     quiet_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "22:00"
     quiet_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "07:00"
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
@@ -1058,9 +1027,7 @@ class NotifySettings(Base):
     phone: Mapped[str | None] = mapped_column(String(16), nullable=True)
     phone_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     phone_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    phone_code_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    phone_code_expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     phone_code_attempts: Mapped[int] = mapped_column(Integer, default=0)
     calls_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # Urgent calls ring during quiet hours too (everything else still waits).
@@ -1071,7 +1038,7 @@ class NotifySettings(Base):
     call_details: Mapped[bool] = mapped_column(Boolean, default=True)
     # Check-in and review notifications start with their first words (never a private task's).
     previews: Mapped[bool] = mapped_column(Boolean, default=True)
-    last_call_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_call_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class VoiceWord(Base):
@@ -1084,7 +1051,7 @@ class VoiceWord(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     heard: Mapped[str] = mapped_column(String(60))
     meant: Mapped[str] = mapped_column(String(60))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class UsageEvent(Base):
@@ -1110,9 +1077,7 @@ class UsageEvent(Base):
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     tool_calls: Mapped[int] = mapped_column(Integer, default=0)
     route: Mapped[str | None] = mapped_column(String(120), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
-    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, index=True)
 
 
 class Device(Base):
@@ -1133,8 +1098,8 @@ class Device(Base):
     # Apps and websites "open" may start: [{"name": "Spotify", "target": "spotify"}, ...]
     launch_list: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class DevicePairing(Base):
@@ -1145,8 +1110,8 @@ class DevicePairing(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class DeviceAction(Base):
@@ -1162,7 +1127,5 @@ class DeviceAction(Base):
     args: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(12), default="queued", index=True)
     result: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
-    )
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
