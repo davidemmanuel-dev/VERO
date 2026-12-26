@@ -1285,6 +1285,26 @@ shell tools. Vero disables all of that explicitly:
 - *Tests (`tests/test_devices.py`):* pairing (single use, expiry), keys, other users,
   launch-list and path validation, job switches, policy, expiry, the approval nudge.
 
+### T12. Vero Phone (message notifications from an Android phone)
+
+- *Threat:* a stolen phone key, a hostile message or an over-eager app gives an attacker the
+  person's messages or one-time codes, or gets the model to act; the phone is controlled.
+- *Controls:* see [docs/phone-alerts.md](docs/phone-alerts.md). The link is one-way: phones have no jobs
+  (`services/devices.py` refuses to set any) and the replies carry only settings. Phone and PC
+  pairing codes and keys (`vp_`, `vh_`) don't work for each other, and a phone's key opens
+  only `/api/phone/messages`. The server accepts a fixed list of messaging apps, so SMS, bank
+  and authenticator apps have no way in. Message text is dropped unless previews are on for
+  that phone, and when it looks like a code or the injection detector flags it. Names and
+  texts lose links, addresses and numbers. The `phone_messages` tool is read-only and marked
+  external content, so it taints the turn; the check-in's model has no tools. Alerts: one per
+  person and app in 10 minutes, 20 an hour, never by Telegram (the phone would report it
+  back). Rows go after two days, when the phone is removed, and the texts when previews are
+  switched off. The app: https only, no redirects, no libraries, key and unsent messages
+  encrypted with an Android Keystore key, no backup.
+- *Left over:* senders' names (and previews, if on) reach a cloud model when the person asks
+  about messages or includes them in a cloud-written check-in. The code filter is a pattern.
+- *Tests:* `tests/test_phone.py`, `phone/app/src/test`, `e2e/phone-alerts.spec.ts`.
+
 ## Known gaps (as of M7)
 - Vision: HEIC/HEIF photos (iPhone default) aren't accepted; the phone's share sheet usually
   converts to JPEG. Animated GIFs keep their frames but the model sees the first one. Claude

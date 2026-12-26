@@ -21,7 +21,8 @@ and opens your browser ([details](docs/getting-started.md#on-windows-the-easy-wa
 `Stop Vero` turns it off. `Set Up Extras` turns on voice, web search, local AI, Telegram
 and Google, asking about each ([docs/extras.md](docs/extras.md)). `Vero Helper` pairs a PC so Vero can
 do a few jobs there (messages, apps, files in one folder, lock, volume), each one asked
-first ([docs/helper.md](docs/helper.md)).
+first ([docs/helper.md](docs/helper.md)). The `Vero Phone` Android app tells Vero when someone
+messages you ([docs/phone-alerts.md](docs/phone-alerts.md)).
 
 ```bash
 cp .env.example .env
