@@ -7,8 +7,10 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from tests.test_chat import fake, new_chat, send
+from vero.models import Todo, User
 from vero.services.clock import find_zone, now_block
 
 AT = datetime(2026, 12, 25, 23, 30, tzinfo=UTC)
@@ -65,3 +67,21 @@ def test_without_one_the_saved_zone_is_used_or_it_says_unknown(
     assert saved.status_code == 200
     send(owner, cid, "hello")
     assert "Africa/Lagos" in fake(app).requests[-1].user_message
+
+
+async def test_a_reminder_keeps_its_moment_whatever_the_offset(app: FastAPI) -> None:
+    """SQLite drops offsets: 09:00+01:00 used to come back as 09:00 UTC, an hour late."""
+    with app.state.db.session() as db:
+        user = User(username="lagos", password_hash="x", role="user")
+        db.add(user)
+        db.commit()
+        at = datetime.fromisoformat("2026-12-27T09:00:00+01:00")
+        db.add(Todo(user_id=user.id, title="Call Ada", remind_at=at))
+        db.commit()
+    with app.state.db.session() as db:
+        saved = db.scalars(select(Todo)).one()
+        assert saved.remind_at is not None
+        assert saved.remind_at.replace(tzinfo=UTC) == at
+        # Compared as a moment too: due at 08:00 UTC, not 09:00.
+        due = datetime(2026, 12, 27, 8, 1, tzinfo=UTC)
+        assert db.scalar(select(Todo.id).where(Todo.remind_at <= due)) == saved.id
