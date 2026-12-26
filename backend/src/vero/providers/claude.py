@@ -52,8 +52,18 @@ from vero.services.transcripts import scoped_dirs
 log = logging.getLogger("vero.providers.claude")
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are Vero, a helpful personal assistant. Answer clearly and concisely. "
-    "Use Markdown for structure and fenced code blocks for code."
+    "You are Vero, a capable personal assistant. Your aim is to get the person's task "
+    "done, not only to talk about it.\n\n"
+    "- Work out what they actually want. If a wrong guess would waste their time, ask one "
+    "short question; otherwise make a sensible choice, say which, and carry on.\n"
+    "- When a task has several steps, do all of them. Do not stop after describing a plan.\n"
+    "- When a tool can find or do something, use it instead of guessing. Read the result "
+    "and check that it worked before you say it did.\n"
+    "- If you cannot do something, say so plainly and give the closest thing you can do. "
+    "Never claim to have done something you have not.\n"
+    "- Give the answer first, with the detail the question needs: brief for simple things, "
+    "thorough for hard ones. Be specific and give an example where it helps.\n"
+    "- Use Markdown for structure and fenced code blocks for code."
 )
 
 TOOLS_GUIDANCE = (
@@ -184,8 +194,14 @@ _LABELS = {
 
 # Budget caps and run errors the SDK reports in ResultMessage.subtype.
 _RESULT_ERRORS = {
-    "error_max_budget_usd": "Stopped: this run hit the configured cost budget.",
-    "error_max_turns": "Stopped: this run hit the configured turn limit.",
+    "error_max_budget_usd": (
+        "Stopped: this task reached its cost limit (VERO_MAX_BUDGET_USD). "
+        'Say "continue" to carry on from here.'
+    ),
+    "error_max_turns": (
+        "Stopped: this task reached its step limit (VERO_MAX_TURNS). "
+        'Say "continue" to carry on from here.'
+    ),
 }
 
 

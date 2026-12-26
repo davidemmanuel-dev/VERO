@@ -936,7 +936,8 @@ shell tools. Vero disables all of that explicitly:
 ### T9. Supply chain
 - ✅ Dependencies are pinned by lockfiles (`uv.lock`, `package-lock.json`). Docker and CI install
   with `uv sync --locked` and `npm ci --ignore-scripts` (no dependency install scripts).
-  `pip-audit` and `npm audit` run in CI, and both were clean at M1.
+  `pip-audit` and `npm audit` run in CI, and both were clean at M1. One exception, until
+  Pillow ships a fix: CVE-2026-137940, a crash in ImageMath, which nothing here uses.
 - ✅ **Secret scanning:** every CI run scans every commit (not only the change) with gitleaks,
   a pinned version whose download is checked against its SHA-256; a finding fails the build.
   Known fake values (test data) are listed by exact fingerprint in `.gitleaksignore`, so the

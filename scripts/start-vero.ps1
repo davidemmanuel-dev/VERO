@@ -109,6 +109,17 @@ $text = [IO.File]::ReadAllText($envFile, $utf8)
 $lines = New-Object System.Collections.Generic.List[string]
 foreach ($l in ($text.TrimStart([char]0xFEFF) -replace "`r`n", "`n").Split("`n")) { $lines.Add($l) }
 
+# Older versions wrote their low limits (8 steps, $0.50) into .env, where they would hide
+# today's defaults. Only when both are still exactly as shipped: your own numbers stay.
+$oldTurns = $lines.FindIndex({ param($l) $l -match "^VERO_MAX_TURNS=8\s*$" })
+$oldBudget = $lines.FindIndex({ param($l) $l -match "^VERO_MAX_BUDGET_USD=0\.50\s*$" })
+if ($oldTurns -ge 0 -and $oldBudget -ge 0) {
+    $lines[$oldTurns] = "# VERO_MAX_TURNS=25"
+    $lines[$oldBudget] = "# VERO_MAX_BUDGET_USD=1.00"
+    [IO.File]::WriteAllText($envFile, (($lines -join "`n").TrimEnd("`n") + "`n"), $utf8)
+    Good "Raised the old task limits in .env (8 steps, `$0.50) to the new defaults."
+}
+
 $keyLine = -1
 for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match "^\s*ANTHROPIC_API_KEY\s*=") { $keyLine = $i; break }

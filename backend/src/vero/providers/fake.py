@@ -54,15 +54,17 @@ class FakeProvider:
             async for ev in self._tools(request):
                 yield ev
             return
-        thinking = request.thinking or {}
-        if thinking.get("type") == "adaptive" and thinking.get("display") == "summarized":
-            yield Reasoning(f"Considered: {request.user_message[:60]}")
-        names = ", ".join(d.name for d in request.documents)
-        doc_note = f" [documents: {names}]" if names else ""
-        said = request.user_message
+        said, doc_note = request.user_message, ""
         if said.startswith("<voice_call>"):  # a spoken turn's note (services/spoken.py)
             said = said.split("</voice_call>", 1)[-1].strip()
-            doc_note += " [spoken]"
+            doc_note = " [spoken]"
+        if said.startswith("<now>"):  # the time note (services/clock.py)
+            said = said.split("</now>\n\n", 1)[-1]
+        thinking = request.thinking or {}
+        if thinking.get("type") == "adaptive" and thinking.get("display") == "summarized":
+            yield Reasoning(f"Considered: {said[:60]}")
+        names = ", ".join(d.name for d in request.documents)
+        doc_note = (f" [documents: {names}]" if names else "") + doc_note
         reply = (
             MARKDOWN_REPLY
             if request.model == "markdown"

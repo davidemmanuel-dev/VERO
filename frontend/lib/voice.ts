@@ -59,6 +59,7 @@ export class Vad {
   speaking = false;
   private above = 0;
   private below = 0;
+  private peak = 0; // the loudest the current utterance has been, slowly fading
   constructor(
     private readonly startMs = 120,
     private readonly endMs = 900,
@@ -68,7 +69,11 @@ export class Vad {
   push(level: number, frameMs: number): "start" | "end" | null {
     const threshold = Math.max(0.012, this.noise * this.sensitivity);
     if (!this.speaking) this.noise = this.noise * 0.97 + Math.min(level, 0.05) * 0.03; // learn the room
-    if (level > threshold) {
+    // Once someone is talking, "quiet" is also relative to how loud they were: the noise
+    // floor is frozen then, so a fan or TV above it would otherwise never count as a pause.
+    this.peak = this.speaking || level > threshold ? Math.max(level, this.peak * 0.99) : 0;
+    const bar = this.speaking ? Math.max(threshold, this.peak * 0.2) : threshold;
+    if (level > bar) {
       this.above += frameMs;
       this.below = 0;
       if (!this.speaking && this.above >= this.startMs) {
@@ -82,6 +87,8 @@ export class Vad {
         if (this.below >= this.endMs) {
           this.speaking = false;
           this.below = 0;
+          // What is left is the room: learn it at once, or it would start a new turn.
+          this.noise = Math.max(this.noise, Math.min(level, 0.05));
           return "end";
         }
       }

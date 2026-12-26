@@ -153,7 +153,8 @@ async def test_claude_falls_back_to_final_text_without_partials(tmp_path: Path) 
 async def test_claude_budget_cap_reported(tmp_path: Path) -> None:
     p, _ = make_provider(tmp_path, [result(is_error=True, subtype="error_max_budget_usd")])
     events = await collect(p.stream(req()))
-    assert events == [TurnError("Stopped: this run hit the configured cost budget.")]
+    assert len(events) == 1 and isinstance(events[0], TurnError)
+    assert "cost limit" in events[0].message and "continue" in events[0].message
 
 
 async def test_claude_refusal_is_an_answer_not_an_error(tmp_path: Path) -> None:

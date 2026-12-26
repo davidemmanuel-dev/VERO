@@ -1343,10 +1343,13 @@ export async function streamMessage(
 ): Promise<void> {
   const retry = target.kind === "retry";
   const url = retry ? `/api/chats/${chatId}/messages/${target.messageId}/retry` : `/api/chats/${chatId}/messages`;
+  // So "tomorrow at 9" means 9 where the person is.
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const body = retry
-    ? { ...(model ? { model } : {}) }
+    ? { ...(model ? { model } : {}), ...(timezone ? { timezone } : {}) }
     : {
         content,
+        ...(timezone ? { timezone } : {}),
         ...(model ? { model } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(target.kind === "edit" ? { parent_id: target.parentId } : {}),

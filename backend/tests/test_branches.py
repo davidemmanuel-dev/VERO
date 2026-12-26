@@ -146,7 +146,7 @@ def test_retry_adds_a_reply_beside_the_old_one(owner: TestClient, app: FastAPI) 
     events = retry(owner, cid, first[3]["id"])
     assert events[-1][0] == "done"
     req = fake(app).requests[-1]
-    assert req.user_message == "question"
+    assert req.user_message.endswith("</now>\n\nquestion")
     assert [t.content for t in req.history] == ["intro", first[1]["content"]]
     d = chat(owner, cid)
     ms = d["messages"]
