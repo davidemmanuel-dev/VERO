@@ -159,8 +159,12 @@ def test_elevenlabs_key_shape_and_voice_id(base: Settings) -> None:
     s = _with(s, elevenlabs_api_key=SecretStr(EL_KEY))
     findings = doctor.check_voice(s)
     assert _one(findings, "Hearing you").status == "ok"
-    no_voice = _one(findings, "Vero's voice")
-    assert no_voice.status == "warn" and "VERO_ELEVENLABS_VOICE_ID" in no_voice.fix
+    no_voice = _one(findings, "Vero's voice")  # Vero's default ElevenLabs voice
+    assert no_voice.status == "ok" and "Eric" in no_voice.detail
+    assert "VERO_ELEVENLABS_VOICE_ID" in no_voice.detail
+    # The key is set but replies still use the device's voices: say how to switch.
+    browser = _one(doctor.check_voice(_with(s, voice_tts="browser")), "Vero's voice")
+    assert browser.status == "warn" and "VERO_VOICE_TTS=elevenlabs" in browser.fix
     findings = doctor.check_voice(_with(s, elevenlabs_voice_id="abc123"))
     assert _one(findings, "Vero's voice").status == "ok"
     assert _one(findings, "Hey Vero").status == "ok"

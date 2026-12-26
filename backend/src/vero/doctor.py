@@ -31,7 +31,7 @@ from typing import Literal, TextIO
 import httpx
 from pydantic import SecretStr, ValidationError
 
-from vero.config import Settings
+from vero.config import DEFAULT_ELEVENLABS_VOICE_NAME, Settings
 from vero.security.redact import redact
 
 Status = Literal["ok", "warn", "fail", "skip"]
@@ -349,7 +349,20 @@ def check_voice(settings: Settings) -> list[Finding]:
             )
         )
     elif tts == "browser":
-        out.append(Finding(area, "Vero's voice", "ok", "the device's own voices"))
+        if el_key.strip():
+            # The key is there already: one line away from a lifelike voice.
+            out.append(
+                Finding(
+                    area,
+                    "Vero's voice",
+                    "warn",
+                    "the device's own voices (they can sound robotic)",
+                    "Your ElevenLabs key is set, so for a natural voice set "
+                    "VERO_VOICE_TTS=elevenlabs in .env and restart Vero.",
+                )
+            )
+        else:
+            out.append(Finding(area, "Vero's voice", "ok", "the device's own voices"))
     elif tts == "elevenlabs":
         bad = eleven_key(settings.voice_tts_api_key, "Vero's voice")
         if bad:
@@ -359,14 +372,14 @@ def check_voice(settings: Settings) -> list[Finding]:
                 Finding(
                     area,
                     "Vero's voice",
-                    "warn",
-                    "VERO_ELEVENLABS_VOICE_ID is empty, so the device's own voices are used",
-                    "In ElevenLabs, open Voices, pick one and Copy voice ID, then set "
-                    "VERO_ELEVENLABS_VOICE_ID=... in .env.",
+                    "ok",
+                    f"ElevenLabs, voice {DEFAULT_ELEVENLABS_VOICE_NAME} (Vero's default). "
+                    "To pick another, copy its voice ID in ElevenLabs > Voices and set "
+                    "VERO_ELEVENLABS_VOICE_ID=... in .env",
                 )
             )
         else:
-            out.append(Finding(area, "Vero's voice", "ok", "ElevenLabs"))
+            out.append(Finding(area, "Vero's voice", "ok", "ElevenLabs, your chosen voice"))
     elif tts == "openai":
         needs_key = "api.openai.com" in settings.voice_tts_url
         if needs_key and not _secret(settings.voice_tts_api_key).strip():

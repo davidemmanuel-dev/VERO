@@ -27,6 +27,7 @@ from vero.api.schemas import In, ObjId
 from vero.models import Conversation, User, VoiceClip, VoiceWord
 from vero.security.sessions import SESSION_COOKIE, user_for_token
 from vero.services import voice_words as words
+from vero.services.prefs import Prefs
 from vero.voice import (
     LIVE_RATE,
     MAX_AUDIO_BYTES,
@@ -155,6 +156,14 @@ async def _body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+def spoken_language(prefs: Prefs, db: Session, user: User) -> str | None:
+    """The language you speak (Settings > Voice), for the speech service. Telling it beats
+    letting it guess: on a short clip, or with an accent, a guess can pick the wrong
+    language and turn what you said into nonsense. "detect" lets it guess."""
+    value = str(prefs.value(db, user, "voice.language") or "")
+    return value if _LANG.fullmatch(value) else None
+
+
 @router.post("/transcribe", response_model=TranscriptOut)
 async def transcribe(
     request: Request,
@@ -183,6 +192,8 @@ async def transcribe(
         graph = bool(me and request.app.state.prefs.value(db, me, "voice.name_hints"))
         prompt = words.hints(db, user.id, graph=graph) or None
         mine = words.list_words(db, user.id)
+        if me is not None and not language:
+            language = spoken_language(request.app.state.prefs, db, me)
     try:
         text = await v.stt.transcribe(data, kind, language, prompt)
     except VoiceError as exc:
@@ -301,6 +312,7 @@ async def live(ws: WebSocket) -> None:
         prompt = words.hints(db, user_id, graph=graph) or None
         mine = words.list_words(db, user_id)
         keep = bool(prefs.value(db, user, "voice.keep_recordings"))
+        lang = lang or spoken_language(prefs, db, user)
         conv_id = conv.id if conv is not None else None
     if _live_open[user_id] >= MAX_LIVE_PER_USER or not _allowed(user_id, "live"):
         await ws.close(code=1013)  # try again later: the app uploads the recording instead

@@ -168,6 +168,20 @@ REGISTRY: dict[str, Pref] = {
             "hints, so local names are spelled right. Off: only your corrected words.",
         ),
         Pref(
+            "voice.language", "choice", "en", "Language you speak", "Voice",
+            "Tells the speech service which language to expect, so it doesn't have to guess "
+            "(a wrong guess, on a short clip or with an accent, turns what you said into "
+            "nonsense). Detect: it guesses each time.",
+            choices=("en", "fr", "es", "pt", "de", "yo", "ig", "ha", "detect"),
+        ),
+        Pref(
+            "voice.wake_sensitivity", "choice", "normal", "Hey Vero sensitivity", "Voice",
+            "High: wakes more easily, for when it misses you. Each wake still sends two "
+            "seconds to the speech service to check you said \u201cVero\u201d, so a false "
+            "wake costs a little but never opens a call.",
+            choices=("normal", "high"),
+        ),
+        Pref(
             "voice.keep_recordings", "bool", False, "Keep voice recordings", "Voice",
             "Off: what you say is turned into text and the recording is thrown away at once. "
             "On: recordings are kept with the chat (deleted with it).",

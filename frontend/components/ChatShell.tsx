@@ -65,7 +65,7 @@ import ToolSteps, { ApprovalCard, toolLabel } from "./ToolSteps";
 import ArtifactPanel, { ARTIFACT_REF } from "./ArtifactPanel";
 import VoiceControls from "./VoiceControls";
 import CallScreen from "./CallScreen";
-import { WakeListener, chime, heardVero } from "@/lib/wake";
+import { HIGH_SENSITIVITY_THRESHOLD, THRESHOLD, WakeListener, chime, heardVero } from "@/lib/wake";
 import { SentenceChunker, Speaker } from "@/lib/voice";
 import Orb from "./Orb";
 import {
@@ -1435,6 +1435,10 @@ export default function ChatShell({ user, onLogout, onAccountDeleted }: Props) {
       live = false;
     };
   }, [wakeOn, wakeAvailable, call.open, pageVisible]);
+  const wakeSensitivity = prefs.get<string>("voice.wake_sensitivity", "normal");
+  useEffect(() => {
+    if (wakeRef.current) wakeRef.current.threshold = wakeSensitivity === "high" ? HIGH_SENSITIVITY_THRESHOLD : THRESHOLD;
+  }, [wakeSensitivity, wakeListening]);
   useEffect(() => () => wakeRef.current?.stop(), []);
   const initial = (user.username[0] ?? "?").toUpperCase();
   const openPanel = (open: (v: boolean) => void) => {

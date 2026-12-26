@@ -36,6 +36,17 @@ export const CHOICE_LABEL: Record<string, string> = {
   off: "Off",
   members: "People with an account here",
   public: "Anyone with the link",
+  normal: "Normal",
+  high: "High",
+  en: "English",
+  fr: "French",
+  es: "Spanish",
+  pt: "Portuguese",
+  de: "German",
+  yo: "Yoruba",
+  ig: "Igbo",
+  ha: "Hausa",
+  detect: "Detect it",
 };
 const label = (v: unknown) => (typeof v === "string" ? (CHOICE_LABEL[v] ?? v) : String(v));
 
