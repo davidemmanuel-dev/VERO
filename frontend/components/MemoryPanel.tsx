@@ -45,7 +45,14 @@ export function MemorySuggestion({ memory, onDone }: { memory: Memory; onDone: (
           : "border-zinc-300 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/50"
       }`}
     >
-      <div className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">Vero suggests remembering</div>
+      <div className="mb-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+        {memory.replaces_content ? "Vero suggests updating a memory" : "Vero suggests remembering"}
+      </div>
+      {memory.replaces_content && (
+        <p className="mb-1 text-xs text-zinc-500" data-testid="memory-replaces">
+          Replaces: <span className="line-through">{memory.replaces_content}</span>
+        </p>
+      )}
       {memory.flagged && (
         <p className="mb-1 text-xs text-amber-800 dark:text-amber-300" data-testid="memory-flag">
           ⚠ {FLAG_TEXT}
@@ -75,7 +82,7 @@ export function MemorySuggestion({ memory, onDone }: { memory: Memory; onDone: (
           disabled={busy || !text.trim()}
           onClick={() => void act(() => api.approveMemory(memory.id, editing ? text : undefined))}
         >
-          Save
+          {memory.replaces_content ? "Save update" : "Save"}
         </button>
         {!editing && (
           <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)}>

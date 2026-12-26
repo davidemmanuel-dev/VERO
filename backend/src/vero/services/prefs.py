@@ -34,11 +34,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from vero.models import User, WorkspaceSetting, utcnow
+from vero.security.text import has_hidden_chars
 from vero.services.audit import audit
 
 log = logging.getLogger("vero.prefs")
 
-Kind = Literal["choice", "bool", "int", "model", "shortcuts"]
+Kind = Literal["choice", "bool", "int", "model", "shortcuts", "text"]
 Source = Literal["default", "server", "workspace", "you"]
 MAX_FILE_BYTES = 100_000
 
@@ -125,6 +126,20 @@ REGISTRY: dict[str, Pref] = {
             "a problem. Deep: Deep-mode replies. Factual: also replies with numbers, code, "
             "dates or advice (costs more).",
             choices=("off", "deep", "factual"),
+        ),
+        Pref(
+            "chat.style", "choice", "balanced", "How Vero talks to you", "Chat",
+            "Its tone in every chat. Brief: short answers, no filler. Warm: friendly and "
+            "encouraging. Playful: a little wit when it fits. Direct: says what it really "
+            "thinks and calls out a bad idea early.",
+            choices=("balanced", "brief", "warm", "playful", "direct"),
+        ),
+        Pref(
+            "chat.about_me", "text", "", "About you, and how to answer", "Chat",
+            "Anything Vero should always keep in mind: what you do, how you like answers "
+            "(\"use bullet points\", \"explain like I'm new to it\"). Used in new chats. "
+            "Don't put passwords or secrets here.",
+            high=1500,
         ),
         Pref(
             "chat.tool_steps", "choice", "collapsed", "Tool steps", "Chat",
@@ -234,6 +249,15 @@ def validate(pref: Pref, value: Any, models: Iterable[str] = ()) -> Any:
         return value
     if pref.kind == "shortcuts":
         return _shortcuts(value)
+    if pref.kind == "text":
+        if not isinstance(value, str):
+            raise PrefError(f"{pref.label}: use text.")
+        clean = value.replace("\r\n", "\n").strip()
+        if len(clean) > pref.high:
+            raise PrefError(f"{pref.label}: keep it under {pref.high:,} characters.")
+        if has_hidden_chars(clean):
+            raise PrefError(f"{pref.label}: it can't contain invisible or control characters.")
+        return clean
     raise PrefError("Unknown setting type.")  # pragma: no cover
 
 
@@ -447,7 +471,7 @@ class Prefs:
         prefs[key] = value
         user.preferences = prefs
         if old != value:
-            audit(db, user.id, "settings.changed", key=key, value=_brief(value))
+            audit(db, user.id, "settings.changed", key=key, value=_brief(value, pref))
         return self.resolve(db, user)[key]
 
     def reset_mine(self, db: Session, user: User, key: str) -> Resolved:
@@ -513,7 +537,7 @@ class Prefs:
             owner.id,
             "settings.workspace_changed",
             key=key,
-            value=_brief(value) if has_value else None,
+            value=_brief(value, pref) if has_value else None,
             locked=locked,
             max=max_value,
         )
@@ -525,7 +549,9 @@ class Prefs:
             audit(db, owner.id, "settings.workspace_reset", key=key)
 
 
-def _brief(value: Any) -> Any:
+def _brief(value: Any, pref: Pref | None = None) -> Any:
     if isinstance(value, dict):
         return "(shortcuts)"
+    if pref is not None and pref.kind == "text":
+        return f"(text, {len(value or '')} characters)"  # free text stays out of the log
     return value

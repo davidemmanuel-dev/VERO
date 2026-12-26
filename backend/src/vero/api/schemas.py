@@ -467,6 +467,9 @@ class MemoryOut(BaseModel):
     conversation_id: str | None
     created_at: datetime
     updated_at: datetime
+    # A suggestion that updates a saved memory: which one, and what it says now.
+    replaces_id: str | None = None
+    replaces_content: str | None = None
 
 
 class MemoryListOut(BaseModel):
@@ -510,6 +513,8 @@ class SkillOut(BaseModel):
     updated_at: datetime | None
     connection: str | None = None
     arguments: list[dict[str, Any]] = []
+    # Written by Vero (/learn) and waiting for the user to read it and press Save.
+    suggested: bool = False
 
 
 class SkillListOut(BaseModel):

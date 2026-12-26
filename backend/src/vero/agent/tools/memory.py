@@ -12,8 +12,10 @@ from vero.services.memory import (
     MAX_CONTENT,
     MemoryRejected,
     delete_memory,
+    find_duplicate,
     get_memory,
     propose_memory,
+    similar_memories,
 )
 
 MAX_PROPOSALS_PER_TURN = 3
@@ -24,6 +26,14 @@ class MemoryPropose(ToolArgs):
         min_length=1,
         max_length=MAX_CONTENT,
         description="One short, self-contained fact or preference about the user",
+    )
+    replaces: str | None = Field(
+        default=None,
+        pattern=r"^[a-f0-9]{32}$",
+        description=(
+            "Id of a saved memory this one corrects or updates (it moved, changed, is no "
+            "longer true). Approving the suggestion then replaces that memory."
+        ),
     )
 
 
@@ -39,7 +49,29 @@ async def _propose(ctx: ToolContext, a: MemoryPropose) -> str:
     made: list[str] = ctx.extra.setdefault("memory_proposals", [])
     if len(made) >= MAX_PROPOSALS_PER_TURN:
         raise ToolError("Enough memory suggestions for one reply; let the user review them.")
+    warned: set[str] = ctx.extra.setdefault("memory_similar_warned", set())
     with ctx.db.session() as db:
+        # An exact repeat is answered below ("already saved"), not as a similar memory.
+        if (
+            a.replaces is None
+            and a.content not in warned
+            and find_duplicate(db, ctx.user_id, a.content) is None
+        ):
+            # Before adding a second note about the same thing, let the model decide whether
+            # this updates the old one, adds to it, or is already covered.
+            alike = [
+                m for m in similar_memories(db, ctx.user_id, a.content) if m.content != a.content
+            ]
+            if alike:
+                warned.add(a.content)
+                lines = "\n".join(f"- [{m.id}] {m.content}" for m in alike)
+                return (
+                    "Not suggested yet: the user already has a similar memory.\n"
+                    f"{lines}\n"
+                    "If the new one corrects or updates it, call memory_propose again with "
+                    "replaces set to that id. If it is already covered, don't suggest it. If it "
+                    "is really a separate fact, call memory_propose again with the same content."
+                )
         try:
             p = propose_memory(
                 db,
@@ -48,6 +80,7 @@ async def _propose(ctx: ToolContext, a: MemoryPropose) -> str:
                 a.content,
                 conversation_id=ctx.conversation_id,
                 flagged=bool(ctx.extra.get("tainted")),
+                replaces=a.replaces,
             )
         except MemoryRejected as exc:
             raise ToolError(str(exc)) from None
@@ -55,6 +88,11 @@ async def _propose(ctx: ToolContext, a: MemoryPropose) -> str:
             state = "already saved" if p.memory.status == "active" else "already waiting for review"
             return f"Nothing new: this is {state}."
         made.append(p.memory.id)
+        if a.replaces:
+            return (
+                "Suggested as an update. If the user saves it, it replaces the old memory; "
+                "nothing has changed yet. Tell them briefly what you suggested updating."
+            )
         return (
             "Suggested. The user will see it and decide whether to save it; it is not "
             "saved yet. Tell them briefly what you suggested remembering."

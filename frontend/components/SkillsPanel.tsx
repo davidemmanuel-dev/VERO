@@ -238,6 +238,69 @@ function SkillRow({ skill, onChanged }: { skill: Skill; onChanged: () => void })
   );
 }
 
+/** A skill Vero wrote from a chat (/learn). Shown in full: nothing is used until Save. */
+function SuggestedSkill({ skill, onChanged }: { skill: Skill; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      onChanged();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="rounded-xl vero-card p-3" data-testid="skill-suggestion" data-name={skill.name}>
+      <div className="mb-1 text-xs font-medium text-zinc-400">Vero suggests saving this skill</div>
+      {editing ? (
+        <SkillForm
+          initial={{ name: skill.name, description: skill.description, instructions: skill.instructions }}
+          submitLabel="Save skill"
+          onCancel={() => setEditing(false)}
+          onSubmit={async (v) => {
+            await api.updateSkill(skill.id!, v);
+            await api.acceptSkill(skill.id!);
+            setEditing(false);
+            onChanged();
+          }}
+        />
+      ) : (
+        <>
+          <code className="text-sm font-medium">/{skill.name}</code>
+          <p className="mt-0.5 text-sm text-zinc-400">{skill.description}</p>
+          <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-black/20 p-2 text-xs">
+            {skill.instructions}
+          </pre>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className={primary} disabled={busy} onClick={() => void run(() => api.acceptSkill(skill.id!))}>
+              Save
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => setEditing(true)}>
+              Edit
+            </button>
+            <button type="button" className={btn} disabled={busy} onClick={() => void run(() => api.deleteSkill(skill.id!))}>
+              Don&apos;t save
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
 type Props = { onClose: () => void; onChanged?: () => void };
 
 export default function SkillsPanel({ onClose, onChanged }: Props) {
@@ -256,7 +319,9 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
     void load().catch((e) => setError(errText(e)));
     onChanged?.();
   };
-  const mine = data?.items.filter((s) => s.source === "mine") ?? [];
+  const all = data?.items.filter((s) => s.source === "mine") ?? [];
+  const suggested = all.filter((s) => s.suggested);
+  const mine = all.filter((s) => !s.suggested);
   const shared = data?.items.filter((s) => s.source === "server") ?? [];
   const prompts = data?.items.filter((s) => s.source === "connection") ?? [];
 
@@ -278,7 +343,8 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
         <p className="text-sm text-zinc-500">
           Saved instructions for things you ask often. Start a message with <code>/name</code> to use one, or let Vero
           pick it up when a request fits. Vero sees only the names and descriptions until it needs a skill. Only you
-          can create or change your skills.
+          can create or change your skills. After a task you&apos;ll repeat, type <code>/learn</code> and Vero writes one
+          for you to check here; nothing is used until you save it.
         </p>
         {error && (
           <p role="alert" className="text-sm text-red-600">
@@ -306,11 +372,21 @@ export default function SkillsPanel({ onClose, onChanged }: Props) {
               <button
                 type="button"
                 className={primary}
-                disabled={mine.length >= data.max_items}
+                disabled={all.length >= data.max_items}
                 onClick={() => setAdding(true)}
               >
                 New skill
               </button>
+            )}
+            {suggested.length > 0 && (
+              <section aria-label="Suggested skills" className="space-y-2">
+                <h3 className="text-sm font-medium">Waiting for your review ({suggested.length})</h3>
+                <ul className="space-y-2">
+                  {suggested.map((s) => (
+                    <SuggestedSkill key={`${s.id}:${s.updated_at}`} skill={s} onChanged={changed} />
+                  ))}
+                </ul>
+              </section>
             )}
             <section aria-label="Your skills">
               <h3 className="text-sm font-medium">

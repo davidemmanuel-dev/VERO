@@ -120,6 +120,9 @@ vero/
 | Extensibility | MCP connections (local programs or remote servers) set up by the operator; each tool is off until the owner approves it, and off again if the server changes it | ✅ M6 |
 | Extensibility | Operator hooks (`hooks.json`): refuse or pause tool calls, remove text from tool output, refuse messages, record finished replies. Stricter only | ✅ M6 |
 | Extensibility | Skills: saved instruction sets; type `/name` or let Vero read one when it fits. The operator can share skills with everyone | ✅ M6 |
+| Extensibility | **/learn**: after a task you will repeat, type `/learn` (optionally "focus on …") and Vero writes a skill from the chat. It waits in the Skills panel, shown in full, until you edit, save or dismiss it; never written in a reply that read a web page or document. Idea from Hermes Agent | ✅ Borrowed 1 |
+| Memory | **Updates, not duplicates**: when Vero suggests something close to a saved memory ("Lives in Abuja now" vs "Lives in Lagos"), it is told about the old one and can suggest an update; saving swaps the old memory out. Word overlap only, nothing sent anywhere. Idea from mem0 | ✅ Borrowed 1 |
+| Chat | **How Vero talks to you** (Settings → Chat): Balanced, Brief, Warm, Playful or Direct, plus an "About you, and how to answer" note used in every new chat. Kept out of the audit log. Idea from OpenClaw's SOUL.md | ✅ Borrowed 1 |
 | Settings | Layered settings: default → server file → owner's workspace → you. Every setting shows where its value comes from | ✅ M7 |
 | Settings | The owner can set defaults for everyone, lock a setting, or cap how far it goes (e.g. permission mode "Ask" at most) | ✅ M7 |
 | UI | Accent colour (4), text size (4 steps), motion (follow device / reduced / full), drawn right on first load | ✅ M7 |

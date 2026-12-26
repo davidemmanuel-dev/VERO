@@ -14,13 +14,13 @@ from vero.agent.tools.knowledge import KNOWLEDGE_SEARCH
 from vero.agent.tools.memory import MEMORY_TOOLS
 from vero.agent.tools.notes import NOTE_TOOLS, TODO_TOOLS
 from vero.agent.tools.shell import SHELL_RUN, docker_available
-from vero.agent.tools.skills import SKILL_USE
+from vero.agent.tools.skills import SKILL_PROPOSE, SKILL_USE
 from vero.agent.tools.web import WEB_FETCH, WEB_SEARCH, search_backend
 from vero.config import Settings
 
 ALL_TOOLS: list[ToolSpec] = [
     CALCULATOR, *NOTE_TOOLS, *TODO_TOOLS, KNOWLEDGE_SEARCH, *MEMORY_TOOLS, *GRAPH_TOOLS, WEB_SEARCH,
-    WEB_FETCH, *FILE_TOOLS, SHELL_RUN, SKILL_USE, *ARTIFACT_TOOLS,
+    WEB_FETCH, *FILE_TOOLS, SHELL_RUN, SKILL_USE, SKILL_PROPOSE, *ARTIFACT_TOOLS,
 ]  # fmt: skip
 # Memory and the knowledge graph are switched together (the person's Memory setting,
 # temporary chats).

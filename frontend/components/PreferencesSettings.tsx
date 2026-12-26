@@ -47,6 +47,11 @@ export const CHOICE_LABEL: Record<string, string> = {
   ig: "Igbo",
   ha: "Hausa",
   detect: "Detect it",
+  balanced: "Balanced",
+  brief: "Brief",
+  warm: "Warm",
+  playful: "Playful",
+  direct: "Direct",
 };
 const label = (v: unknown) => (typeof v === "string" ? (CHOICE_LABEL[v] ?? v) : String(v));
 
@@ -170,6 +175,23 @@ function Control({
           else if (!e.target.value && allowEmpty && value !== undefined) onChange(null);
         }}
         className={`${field} w-24`}
+      />
+    );
+  }
+  if (item.kind === "text") {
+    return (
+      <textarea
+        aria-label={name}
+        maxLength={item.high || undefined}
+        rows={3}
+        defaultValue={typeof value === "string" ? value : ""}
+        key={String(value)}
+        disabled={disabled}
+        placeholder="For example: I'm a nursing student in Lagos. Keep answers short."
+        onBlur={(e) => {
+          if (e.target.value.trim() !== (typeof value === "string" ? value : "")) onChange(e.target.value);
+        }}
+        className={`${field} w-full sm:w-80`}
       />
     );
   }
@@ -521,7 +543,7 @@ export function Workspace() {
       )}
       <ul aria-label="Settings for everyone" className="space-y-2">
         {prefs.items
-          .filter((i) => i.kind !== "shortcuts")
+          .filter((i) => i.kind !== "shortcuts" && i.kind !== "text")
           .map((i) => (
             <WorkspaceRow key={i.key} item={i} />
           ))}
