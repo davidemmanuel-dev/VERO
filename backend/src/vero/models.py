@@ -43,6 +43,10 @@ class UtcDateTime(TypeDecorator[datetime]):
     def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
         return value.astimezone(UTC) if value is not None and value.tzinfo is not None else value
 
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        """Say it is UTC when reading, or the browser takes it for local time."""
+        return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
 
 class User(Base):
     __tablename__ = "users"

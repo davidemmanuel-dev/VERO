@@ -427,7 +427,7 @@ async def test_moving_a_reminder_changes_it_in_place(ctx: ToolContext) -> None:
     with ctx.db.session() as db:
         t = db.scalars(select(Todo)).one()  # one reminder, not two
         assert t.title == "Call Ada" and t.remind_at is not None
-        assert t.remind_at.isoformat() == "2030-01-01T09:30:00"  # kept in UTC
+        assert t.remind_at.isoformat() == "2030-01-01T09:30:00+00:00"  # kept in UTC
         assert t.reminded_at is None  # so it rings at the new time
 
     out, _ = await rt.call("todo_update", {"id": tid, "clear_reminder": True}, "3")
