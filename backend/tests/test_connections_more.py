@@ -230,9 +230,10 @@ def test_sampling_limits_survive_a_restart(settings: Settings) -> None:
     st = ServerState(name="rich", cfg=ServerConfig(command="x", sampling=cfg))
     left, money = mgr._budget_left(st, cfg)
     assert left == 1  # 2 of 3 used in the last hour
-    # Spent today: 0.20, plus 0.15 if two hours ago was still today.
-    earlier_today = (utcnow() - timedelta(hours=2)).astimezone().date() == date.today()
-    assert money == pytest.approx(0.5 - 0.20 - (0.15 if earlier_today else 0.0))
+    # Spent today: 0.20 and 0.15, each only if it was still today (not just after midnight).
+    ages = [(0.20, timedelta(minutes=5)), (0.15, timedelta(hours=2))]
+    spent = sum(c for c, age in ages if (utcnow() - age).astimezone().date() == date.today())
+    assert money == pytest.approx(0.5 - spent)
 
 
 def test_sampling_in_ask_mode_needs_the_person_in_the_chat(settings: Settings) -> None:
