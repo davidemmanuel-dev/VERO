@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
@@ -85,3 +85,17 @@ async def test_a_reminder_keeps_its_moment_whatever_the_offset(app: FastAPI) -> 
         # Compared as a moment too: due at 08:00 UTC, not 09:00.
         due = datetime(2026, 12, 27, 8, 1, tzinfo=UTC)
         assert db.scalar(select(Todo.id).where(Todo.remind_at <= due)) == saved.id
+
+
+def test_saved_times_say_they_are_utc(owner: TestClient) -> None:
+    """Without an offset the browser reads a time as local: in Lagos, an hour early."""
+    cid = new_chat(owner)
+    before = datetime.now(UTC)
+    post(owner, cid)
+    chat = owner.get(f"/api/chats/{cid}").json()
+    listed = next(c for c in owner.get("/api/chats").json() if c["id"] == cid)
+    times = [m["created_at"] for m in chat["messages"]] + [listed["updated_at"]]
+    assert len(times) == 3
+    for at in map(datetime.fromisoformat, times):
+        assert at.utcoffset() == timedelta(0)
+        assert abs(at - before) < timedelta(minutes=1)
